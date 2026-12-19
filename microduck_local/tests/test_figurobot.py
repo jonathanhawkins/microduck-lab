@@ -225,6 +225,53 @@ def test_the_shaping_is_SIGNED_and_cancels_round_a_cycle():
 
 
 @needs_model
+def test_tuck_is_OFF_by_default_and_SIGNED_when_on():
+    """The mass-over-feet potential is opt-in (every published number was
+    measured without it), and when on it is W * (Phi_end - Phi_start), so it
+    pays for GETTING the mass over the feet and charges for losing it."""
+    from microduck_local.robots import figurobot_env as E
+    off = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0))
+    off.reset(seed=5)
+    on = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0), tuck=30.0)
+    on.reset(seed=5)
+    p0 = on._phi_tuck()
+    rng = np.random.default_rng(0)
+    for _ in range(60):
+        a = rng.uniform(-2, 2, on.nj).astype(np.float32)
+        off.step(a)
+        on.step(a)
+    assert off.reward_sums["tuck"] == 0.0
+    assert on.reward_sums["tuck"] == pytest.approx(
+        30.0 * (on._phi_tuck() - p0), abs=1e-6)
+    assert E.knobs_from_environ({"MICRODUCK_FIGUROBOT_TUCK": "30"})["tuck"] == 30.0
+
+
+@needs_model
+def test_a_bank_spawn_starts_IN_the_recorded_state_and_only_in_its_band(tmp_path):
+    """The route bank is states a controller REACHED; a spawn must land in
+    one of them exactly (joints and velocities), drawn only from the asked
+    progress band, with the servos holding where it lies."""
+    from microduck_local.robots import figurobot_env as E
+    src = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0))
+    Q, V = [], []
+    for s in (1, 2, 3):
+        src.reset(seed=s)
+        Q.append(src.data.qpos.copy()); V.append(src.data.qvel.copy() + 0.1 * s)
+    bank = tmp_path / "bank.npz"
+    np.savez(bank, qpos=np.array(Q), qvel=np.array(V), progress=np.array([0.0, 0.5, 1.0]))
+    env = E.FigurobotGetupEnv(seed=0, state_prob=1.0, state_range=(0.9, 1.0),
+                              state_bank=str(bank), action_filter=0.1)
+    env.reset(seed=7)
+    assert env.spawn_family == "bank"
+    j = env.joint_qpos_adr
+    np.testing.assert_allclose(env.data.qpos[j], Q[2][j])
+    np.testing.assert_allclose(env.data.qvel, V[2])
+    np.testing.assert_allclose(env.data.ctrl[env.ctrl_adr], Q[2][j])
+    with pytest.raises(ValueError):
+        E.FigurobotGetupEnv(seed=0, state_prob=0.5)
+
+
+@needs_model
 def test_a_flat_spawn_starts_AT_REST_and_resting_on_the_floor():
     """Settled, not arriving (the duck's `_getup_place` lesson) and not
     buried or floating (Asimov's rbound lesson)."""

@@ -1,0 +1,196 @@
+"""Predictive-sampling MPC on the Figurobot: does ANY closed-loop control get
+this body off the floor? Its states become a route bank for a curriculum.
+
+    uv run python scripts/mpc_figurobot_route.py --seed 1001 --seconds 8 \
+        --out .cache/figurobot_routes/run1001.json
+    uv run python scripts/mpc_figurobot_route.py --seed 9 --seconds 3 \
+        --from .cache/figurobot_routes/run1001.json@5.0 \
+        --weights '{"head":6,"base":3,"stand":2}' --out .cache/figurobot_routes/top1001b.json
+    uv run python scripts/mpc_figurobot_route.py --bank .cache/figurobot_routes/mpc_bank_v1.npz \
+        run1001.json@0-5.82:0-0.75 run1005.json@0-5.54:0-0.75 \
+        top.json@0-2.90:0.75-1 top1001b.json@0-3.14:0.75-1
+
+WHY (Track 15 of docs/roadmap.md). Every OPEN-LOOP search here, symmetric or
+per-leg and from the floor, the pike and the frog split, returned a sit, and
+no reward economy got a policy past one. A sampling controller that replans
+every 40 ms from the TRUE state (40 candidate knot plans, 0.6 s horizon,
+noise on legs, arms and chest) reached a turned-out plie squat ON THE SOLES
+from 2 of 11 floor spawns (pelvis 0.23-0.24 m, upright 0.94, 94-100 % of
+the weight on the soles) and from that squat stood (pelvis 0.32, head
+0.55 m). The body CAN get up; the open-loop searches could not express a
+route that needs feedback.
+
+The physics is the env's own: the same model, the same `dc` speed-torque
+envelope stepped per substep (`env._motor.before_step()`), servo targets
+written through `_write_ctrl`. NOT the deployment's: no action delay, no
+action filter, no domain randomisation, no observation noise. It finds
+states; the policy has to learn to reach them under the real conditions.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from multiprocessing import Pool
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+H_KNOTS, KNOT_S, NS, SIG, EXEC_S = 4, 0.15, 40, 0.35, 0.04
+#: EMA weight on the servo targets, as the env's `action_filter` (1 = none).
+BETA = [1.0]
+_W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0)
+_env = None
+_nsub = 4
+
+
+def _mk():
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+    return FigurobotGetupEnv(seed=3, domain_rand=False, obs_noise=False,
+                             tilt_range=(80.0, 180.0))
+
+
+def _init(weights, beta=1.0):
+    global _env, _nsub
+    _W.update(weights)
+    BETA[0] = beta
+    _env = _mk()
+    _nsub = int(round(0.02 / _env.model.opt.timestep))
+
+
+def _setstate(e, s):
+    d = e.data
+    d.qpos[:], d.qvel[:], d.act[:], d.time, f = s
+    e._mpc_filt = f.copy()
+    mujoco.mj_forward(e.model, d)
+
+
+def cost(e) -> tuple[float, bool]:
+    """Distance from standing, from quantities the env defines."""
+    r = e.standing_report()
+    c = (_W["head"] * max(0.54 - r["head_z"], 0) / 0.54
+         + _W["up"] * (1 - r["upright"]) / 2 + _W["gap"] * e.tuck_gap()
+         + _W["apart"] * max(e.feet_apart() - 0.10, 0)
+         + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30
+         - _W["stand"] * r["standing"])
+    return c, bool(r["standing"])
+
+
+def _ctrl_at(knots, t):
+    x = t / KNOT_S
+    i = min(int(x), H_KNOTS - 1)
+    f = min(x - i, 1.0)
+    return knots[i] + (knots[min(i + 1, H_KNOTS)] - knots[i]) * f
+
+
+def _advance(e, knots, n_ctrl, nsub, score=False):
+    m, d, c = e.model, e.data, 0.0
+    for k in range(n_ctrl):
+        tgt = np.clip(_ctrl_at(knots, k * 0.02), e._jlo, e._jhi)
+        e._mpc_filt = e._mpc_filt + BETA[0] * (tgt - e._mpc_filt)
+        e._write_ctrl(e._mpc_filt)
+        for _ in range(nsub):
+            e._motor.before_step()
+            mujoco.mj_step(m, d)
+        if score:
+            ck, _ = cost(e)
+            c += ck * (5.0 if k == n_ctrl - 1 else 1.0)
+    return c
+
+
+def _ev(args):
+    s, knots = args
+    _setstate(_env, s)
+    return _advance(_env, knots, int(H_KNOTS * KNOT_S / 0.02), _nsub, score=True)
+
+
+def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
+        beta: float = 1.0):
+    _W.update(weights)
+    BETA[0] = beta
+    real = _mk()
+    real.reset(seed=seed)
+    if start:
+        f, tt = start.split("@")
+        row = min(json.load(open(f)), key=lambda r: abs(r["t"] - float(tt)))
+        real.data.qpos[:], real.data.qvel[:] = row["qpos"], row["qvel"]
+        mujoco.mj_forward(real.model, real.data)
+        real._write_ctrl(real.data.qpos[real.joint_qpos_adr].copy())
+    nsub = int(round(0.02 / real.model.opt.timestep))
+    real._mpc_filt = real.data.qpos[real.joint_qpos_adr].copy()
+    free = np.array([i for i, n in enumerate(real._J) if not any(
+        k in n for k in ("head", "wrist", "upper_arm", "waist", "chest_roll"))])
+    nominal = np.tile(real.data.qpos[real.joint_qpos_adr].copy(), (H_KNOTS + 1, 1))
+    rng, log, t0 = np.random.default_rng(seed), [], time.time()
+    with Pool(4, initializer=_init, initargs=(weights, beta)) as pool:
+        for step in range(int(seconds / EXEC_S)):
+            d = real.data
+            s = (d.qpos.copy(), d.qvel.copy(), d.act.copy(), d.time,
+                 real._mpc_filt.copy())
+            cands = [nominal]
+            for _ in range(NS):
+                n = nominal.copy()
+                n[1:, free] += rng.normal(0, SIG, (H_KNOTS, len(free)))
+                cands.append(n)
+            nominal = cands[int(np.argmin(pool.map(_ev, [(s, c) for c in cands])))]
+            _advance(real, nominal, int(EXEC_S / 0.02), nsub)
+            sh = EXEC_S / KNOT_S
+            nominal = np.array([_ctrl_at(nominal, (i + sh) * KNOT_S) for i in range(H_KNOTS + 1)])
+            nominal[-1] = nominal[-2]
+            r = real.standing_report()
+            c, st = cost(real)
+            log.append(dict(filt=real._mpc_filt.tolist(), t=round(d.time, 2), qpos=d.qpos.tolist(), qvel=d.qvel.tolist(),
+                            cost=c, standing=st, base=r["base_z"], head=r["head_z"],
+                            up=r["upright"], load=real.sole_load(),
+                            apart=real.feet_apart(), gap=real.tuck_gap()))
+            if step % 10 == 0:
+                print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
+                      f"head {r['head_z']:.2f} up {r['upright']:+.2f} "
+                      f"load {real.sole_load():.2f} apart {real.feet_apart():.2f} "
+                      f"stand {st} ({time.time() - t0:.0f}s)", flush=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    json.dump(log, open(out, "w"))
+
+
+def bank(out: Path, specs: list[str], root: Path):
+    """`file@t0-t1:p0-p1` -> rows of `file` with t in [t0, t1], progress
+    spread linearly over [p0, p1]."""
+    Q, V, P, S, F = [], [], [], [], []
+    for spec in specs:
+        f, rest = spec.split("@")
+        span, prog = rest.split(":")
+        t0, t1 = (float(x) for x in span.split("-"))
+        p0, p1 = (float(x) for x in prog.split("-"))
+        rows = [r for r in json.load(open(root / f)) if t0 - 1e-6 <= r["t"] <= t1 + 1e-6]
+        for i, r in enumerate(rows):
+            Q.append(r["qpos"]); V.append(r["qvel"]); F.append(r.get("filt"))
+            P.append(p0 + (p1 - p0) * i / max(len(rows) - 1, 1)); S.append(f)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    extra = {"filt": np.array(F)} if all(f is not None for f in F) else {}
+    np.savez(out, qpos=np.array(Q), qvel=np.array(V), progress=np.array(P),
+             source=np.array(S), **extra)
+    print(f"{len(Q)} states -> {out}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("specs", nargs="*")
+    ap.add_argument("--seed", type=int, default=1001)
+    ap.add_argument("--seconds", type=float, default=8.0)
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--weights", default="{}")
+    ap.add_argument("--from", dest="start", default=None, metavar="FILE@T")
+    ap.add_argument("--beta", type=float, default=1.0,
+                    help="EMA on the servo targets, as the env's action_filter")
+    ap.add_argument("--bank", type=Path, default=None)
+    ap.add_argument("--root", type=Path, default=Path(".cache/figurobot_routes"))
+    a = ap.parse_args()
+    if a.bank:
+        bank(a.bank, a.specs, a.root)
+    else:
+        run(a.seed, a.seconds, a.out, json.loads(a.weights), a.start, a.beta)
+
+
+if __name__ == "__main__":
+    main()

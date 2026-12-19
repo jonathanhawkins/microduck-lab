@@ -141,7 +141,9 @@ KNOB_PREFIX = "MICRODUCK_FIGUROBOT_"
 #: scanning the source for literal names, and a composed one is invisible to it.
 KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_JITTER", "MICRODUCK_FIGUROBOT_CROUCH",
-              "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE")
+              "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE",
+              "MICRODUCK_FIGUROBOT_TUCK", "MICRODUCK_FIGUROBOT_LOAD",
+              "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -177,6 +179,19 @@ def knobs_from_environ(environ=None) -> dict:
         out["pike_prob"] = v[0]
         if len(v) == 3:
             out["pike_lean"] = (v[1], v[2])
+    if env.get(KNOB_PREFIX + "TUCK"):
+        out["tuck"] = float(env[KNOB_PREFIX + "TUCK"])
+    if env.get(KNOB_PREFIX + "STATES"):
+        v = env[KNOB_PREFIX + "STATES"].split(",")
+        if len(v) != 4:
+            raise ValueError("MICRODUCK_FIGUROBOT_STATES is p,progress_lo,progress_hi,bank.npz")
+        out["state_prob"] = float(v[0])
+        out["state_range"] = (float(v[1]), float(v[2]))
+        out["state_bank"] = str(v[3])
+    if env.get(KNOB_PREFIX + "NARROW"):
+        out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
+    if env.get(KNOB_PREFIX + "LOAD"):
+        out["load"] = float(env[KNOB_PREFIX + "LOAD"])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -364,7 +379,10 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  crouch_knee: tuple[float, float] = CROUCH_KNEE,
                  action_filter: float = 1.0, pike_prob: float = 0.0,
                  crouch_lean: tuple[float, float] | None = None,
-                 pike_lean: tuple[float, float] = PIKE_LEAN, **kwargs):
+                 pike_lean: tuple[float, float] = PIKE_LEAN, tuck: float = 0.0,
+                 load: float = 0.0, narrow: float = 0.0,
+                 state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
+                 state_bank: str | None = None, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -397,6 +415,35 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self.crouch_lean = None if crouch_lean is None else (
             float(crouch_lean[0]), float(crouch_lean[1]))
         self.pike_lean = (float(pike_lean[0]), float(pike_lean[1]))
+        #: Weight of the SIGNED mass-over-feet potential (0 = off, the
+        #: default every published number here was measured under). See
+        #: `_phi_tuck`.
+        self.tuck = float(tuck)
+        #: Weight of the SIGNED weight-on-the-soles potential (0 = off). See
+        #: `sole_load`.
+        self.load = float(load)
+        #: Weight of the SIGNED feet-together potential (0 = off). See
+        #: `feet_apart`.
+        self.narrow = float(narrow)
+        #: A bank of recorded route states to spawn from (see
+        #: `_spawn_from_bank`); `state_prob` of episodes start there.
+        self.state_prob = float(state_prob)
+        self.state_range = (float(state_range[0]), float(state_range[1]))
+        self.state_bank = state_bank
+        if self.state_prob > 0:
+            if not state_bank:
+                raise ValueError("state_prob > 0 needs a state_bank")
+            z = np.load(state_bank)
+            self._bank_qpos, self._bank_qvel = z["qpos"], z["qvel"]
+            self._bank_prog = z["progress"]
+            #: The servo TARGETS the controller held in each state (its
+            #: filter state), when recorded: a state reached with momentum
+            #: is a different state if the servos start somewhere else.
+            self._bank_filt = z["filt"] if "filt" in z.files else None
+        self._weight = float(self.model.body_subtreemass[
+            int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
+        self._root_body = int(self.model.body_rootid[self.trunk_body_id])
+        self._foot_ids = [self.model.body(n).id for n in W.FOOT_BODIES]
         if self.crouch_prob + self.pike_prob > 1.0 + 1e-9:
             raise ValueError("crouch_prob + pike_prob exceeds 1")
         self._filt = np.zeros(self.nj, np.float32)
@@ -486,11 +533,18 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
               family: str | None = None) -> float:
         """Pose a fallen robot. Returns the tilt it used, degrees."""
         r, m, d = self._rng, self.model, self.data
+        # The bank's draw comes FIRST and only when the bank is on, so a run
+        # without one draws exactly the numbers it always drew.
+        if family is None and self.state_prob > 0 and r.uniform() < self.state_prob:
+            family = "bank"
         if family is None:
             u = r.uniform()
             family = ("crouch" if u < self.crouch_prob else
                       "pike" if u < self.crouch_prob + self.pike_prob else "fall")
         self.spawn_family = family
+        if family == "bank":
+            self._spawn_from_bank()
+            return 0.0
         held = family in ("crouch", "pike")
         rng_tilt = (self.crouch_tilt if family == "crouch" else
                     (0.0, 0.0) if family == "pike" else self.tilt_range)
@@ -550,6 +604,11 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             self._settle_held(q, CROUCH_SETTLE_S)
         elif tilt >= SETTLE_ABOVE_DEG:
             self._settle_limp(SETTLE_S)
+        self._prime_here()
+        return tilt
+
+    def _prime_here(self) -> None:
+        m, d = self.model, self.data
         # The servos take over WHERE IT LIES, and the 0/1-step delay buffer
         # holds that same target — not the default pose (the duck's
         # `_getup_place` primes its BAM buffer for the same reason).
@@ -566,7 +625,36 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             self.last_action = self._filt.copy()
             self.prev_action = self._filt.copy()
         mujoco.mj_forward(m, d)
-        return tilt
+
+    def _spawn_from_bank(self) -> None:
+        """Start from a recorded STATE of a route this body demonstrably
+        took (`state_bank`: qpos, qvel, progress in [0, 1]), drawn from the
+        band `state_range` of the route — the Asimov get-up's lesson that a
+        curriculum is built from the TASK's own states, here states a
+        sampling controller reached from the floor in this same physics."""
+        r, m, d = self._rng, self.model, self.data
+        lo, hi = self.state_range
+        idx = np.flatnonzero((self._bank_prog >= lo) & (self._bank_prog <= hi))
+        if idx.size == 0:
+            raise ValueError(f"no bank state in progress band {self.state_range}")
+        i = int(r.choice(idx))
+        d.qpos[:] = self._bank_qpos[i]
+        d.qvel[:] = self._bank_qvel[i]
+        rq = self._root_qpos
+        d.qpos[rq:rq + 2] = 0.0
+        mujoco.mj_forward(m, d)
+        self._prime_here()
+        if self._bank_filt is not None:
+            tgt = np.asarray(self._bank_filt[i], float)
+            self._write_ctrl(tgt)
+            scale = np.asarray(self.robot.action_scale, np.float32)
+            a = np.clip((tgt - self.default_pose) / scale,
+                        -self._act_clip, self._act_clip).astype(np.float32)
+            self._delayed_action = a.copy()
+            if self.action_filter < 1.0:
+                self._filt = a.copy()
+                self.last_action = a.copy()
+                self.prev_action = a.copy()
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
@@ -576,6 +664,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         rep = self.standing_report()
         self._phi_h = self._phi_head(rep)
         self._phi_u = self._phi_up(rep)
+        self._phi_t = self._phi_tuck()
+        self._phi_l = self.sole_load()
+        self._phi_n = self._phi_narrow()
         self._dwell = 0
         self.prev_joint_vel = self._joint_vel().copy()
         self.trace: list[bool] = []
@@ -591,6 +682,46 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
     def _phi_up(rep: dict) -> float:
         return 0.5 * (rep["upright"] + 1.0)
 
+    def tuck_gap(self) -> float:
+        """Horizontal distance, m, from the whole robot's centre of mass to
+        the midpoint of its two feet. A robot SITTING on the floor has its
+        mass 0.1-0.15 m behind its feet and no clause of `rise` or `rotate`
+        can see that: an upright sit already banks ~all of both."""
+        com = self.data.subtree_com[self._root_body][:2]
+        mid = 0.5 * (self.data.xpos[self._foot_ids[0]][:2]
+                     + self.data.xpos[self._foot_ids[1]][:2])
+        return float(np.linalg.norm(com - mid))
+
+    def sole_load(self) -> float:
+        """Share of the body's weight the SOLES carry, from MuJoCo's contact
+        forces, clipped to [0, 1]. `tuck_gap` cannot tell a sit with the feet
+        drawn in from a squat on them: `fig-tuck1` drove the gap from 0.28 to
+        ~0.08 m and sat. This can: a sit loads the pelvis, a hands-and-feet
+        pike loads the hands, and only a robot on its feet reads 1."""
+        d, floor, f6, fz = self.data, self._floor_geom, np.zeros(6), 0.0
+        for i, c in enumerate(d.contact[:d.ncon]):
+            g = c.geom2 if c.geom1 == floor else c.geom1 if c.geom2 == floor else -1
+            if g in self._sole_ids:
+                mujoco.mj_contactForce(self.model, d, i, f6)
+                fz += abs(f6[0])
+        return float(np.clip(fz / self._weight, 0.0, 1.0))
+
+    def feet_apart(self) -> float:
+        """Horizontal distance between the two ankles, m (0.07 in the
+        stance). `fig-tuck1` reaches a MIDDLE SPLIT from the floor — soles
+        0.556 m apart, pelvis 2.5 cm up, 92-94 % of the weight on the soles —
+        which satisfies `tuck_gap` and `sole_load` both and cannot rise: legs
+        ~0.28 m long cannot lift a pelvis between feet that far apart."""
+        a, b = (self.data.xpos[i][:2] for i in self._foot_ids)
+        return float(np.linalg.norm(a - b))
+
+    def _phi_narrow(self) -> float:
+        return float(np.clip(1.0 - (self.feet_apart() - NARROW_FEET_M)
+                             / NARROW_SPAN_M, 0.0, 1.0))
+
+    def _phi_tuck(self) -> float:
+        return float(np.clip(1.0 - self.tuck_gap() / TUCK_GAP_M, 0.0, 1.0))
+
     def _compute_reward(self):
         rep = self.standing_report()
         standing = rep["standing"]
@@ -600,6 +731,18 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         rotate = self.W_ROTATE * (phi_u - self._phi_u)
         self._phi_h, self._phi_u = phi_h, phi_u
         terms = {"rise": rise, "rotate": rotate}
+        # Signed potential difference, like rise/rotate: farm-resistant by
+        # CANCELLATION (a closed cycle sums to zero), dense from step one,
+        # and it never saturates at a sit the way best-so-far terms do.
+        phi_t = self._phi_tuck()
+        terms["tuck"] = self.tuck * (phi_t - self._phi_t)
+        self._phi_t = phi_t
+        phi_l = self.sole_load()
+        terms["load"] = self.load * (phi_l - self._phi_l)
+        self._phi_l = phi_l
+        phi_n = self._phi_narrow()
+        terms["narrow"] = self.narrow * (phi_n - self._phi_n)
+        self._phi_n = phi_n
         if standing:
             ramp = min(1.0, self._dwell / self.DWELL_STEPS)
             terms["stand"] = self.W_STAND * ramp
@@ -630,6 +773,13 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             info["getup"] = score_trace(self.trace)
         return obs, reward, terminated, truncated, info
 
+
+#: The mass-to-feet gap at which `_phi_tuck` reaches zero.
+TUCK_GAP_M = 0.30
+
+#: `_phi_narrow` is 1 at the stance's ankle spacing and 0 this much wider.
+NARROW_FEET_M = 0.07
+NARROW_SPAN_M = 0.65
 
 #: A rise is this many consecutive standing steps (0.5 s); a STAY is standing
 #: on at least this fraction of the last `STAY_STEPS` steps (1 s).
