@@ -330,6 +330,21 @@ def test_launch_pays_ONCE_on_the_feet_and_cuts_a_launch_that_never_lands():
         _, _, te, tr, _ = cut.step(np.zeros(cut.nj, np.float32))
     assert tr and not te
     assert E.knobs_from_environ({"MICRODUCK_FIGUROBOT_LAUNCH": "60,0.13,50"})["launch"] == (60, 0.13, 50.0)
+    rungs = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0),
+                                launch=(60, 0.13, 50.0, 0.05, 0.09),
+                                domain_rand=False, obs_noise=False)
+    rungs.reset(seed=1)
+    rungs.standing_report = lambda: {**stand, "base_z": 0.06, "standing": False, "head_z": 0.3}
+    _, terms = rungs._compute_reward()
+    assert terms["launch"] == pytest.approx(50.0 * 0.05 / 0.13)   # the 5 cm rung, once
+    _, terms = rungs._compute_reward()
+    assert terms["launch"] == 0.0
+    rungs.standing_report = lambda: {**stand, "standing": False, "head_z": 0.3}
+    _, terms = rungs._compute_reward()
+    assert terms["launch"] == pytest.approx(50.0 * 0.09 / 0.13 + 50.0)
+    with pytest.raises(ValueError):
+        E.FigurobotGetupEnv(seed=0, launch=(60, 0.13, 50.0, 0.2))
+    assert E.knobs_from_environ({"MICRODUCK_FIGUROBOT_LAUNCH": "60,0.13,50,0.05"})["launch"] == (60, 0.13, 50.0, 0.05)
 
 
 @needs_model

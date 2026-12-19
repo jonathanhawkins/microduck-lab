@@ -193,9 +193,9 @@ def knobs_from_environ(environ=None) -> dict:
         out["track"] = float(env[KNOB_PREFIX + "TRACK"])
     if env.get(KNOB_PREFIX + "LAUNCH"):
         v = env[KNOB_PREFIX + "LAUNCH"].split(",")
-        if len(v) != 3:
-            raise ValueError("MICRODUCK_FIGUROBOT_LAUNCH is steps,base_z,bonus")
-        out["launch"] = (int(v[0]), float(v[1]), float(v[2]))
+        if len(v) < 3:
+            raise ValueError("MICRODUCK_FIGUROBOT_LAUNCH is steps,base_z,bonus[,lower_z...]")
+        out["launch"] = (int(v[0]), *(float(x) for x in v[1:]))
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -391,7 +391,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
-                 launch: tuple[int, float, float] | None = None, **kwargs):
+                 launch: tuple | None = None, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -468,9 +468,18 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: the rise from 0.13 m rarely delivers. A chained subgoal: the
         #: launch is paid where it ends, and the episode then runs on so
         #: the rise is still practised from where the launch put it.
+        #: Optional LOWER rungs (`launch[3:]`, pelvis heights below base_z)
+        #: each pay `bonus * z / base_z` once, on the soles alone at that
+        #: height: from the deepest launch states the robot gets its seat
+        #: off the floor at 5-8 cm 5/16 and to 12 cm 2/16, so one bonus at
+        #: the top pays for nothing it can already do.
         self.launch = None if launch is None else (
-            int(launch[0]), float(launch[1]), float(launch[2]))
+            int(launch[0]), float(launch[1]), float(launch[2]),
+            *(float(z) for z in launch[3:]))
+        if self.launch is not None and any(z >= self.launch[1] for z in self.launch[3:]):
+            raise ValueError("launch rungs must lie below base_z")
         self._launch_open = False
+        self._launch_rungs: list[float] = []
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -703,6 +712,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._dwell = 0
         self._launch_open = (self.launch is not None
                              and not self._on_feet(rep, self.launch[1]))
+        self._launch_rungs = ([z for z in self.launch[3:] if not self._on_feet(rep, z)]
+                              if self._launch_open else [])
         self.prev_joint_vel = self._joint_vel().copy()
         self.trace: list[bool] = []
         return self._get_obs(), {}
@@ -806,9 +817,13 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._phi_l = phi_l
         terms["track"] = self._track_term()
         terms["launch"] = 0.0
+        for z in [z for z in self._launch_rungs if self._on_feet(rep, z)]:
+            terms["launch"] += self.launch[2] * z / self.launch[1]
+            self._launch_rungs.remove(z)
         if self._launch_open and self._on_feet(rep, self.launch[1]):
-            terms["launch"] = self.launch[2]
+            terms["launch"] += self.launch[2]
             self._launch_open = False
+            self._launch_rungs = []
         phi_n = self._phi_narrow()
         terms["narrow"] = self.narrow * (phi_n - self._phi_n)
         self._phi_n = phi_n
