@@ -298,6 +298,41 @@ def test_track_pays_only_ON_its_own_route_and_is_off_by_default(tmp_path):
 
 
 @needs_model
+def test_launch_pays_ONCE_on_the_feet_and_cuts_a_launch_that_never_lands():
+    """The LAUNCH subgoal: off by default; on, a spawn that starts on the
+    floor is paid exactly once, the first step it is on its soles alone at
+    pelvis >= base_z, and a launch that never lands is truncated at `steps`."""
+    from microduck_local.robots import figurobot_env as E
+    off = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0),
+                              domain_rand=False, obs_noise=False)
+    off.reset(seed=1)
+    assert off.launch is None and not off._launch_open
+    on = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0), launch=(5, 0.13, 50.0),
+                             domain_rand=False, obs_noise=False)
+    on.reset(seed=1)
+    assert on._launch_open                       # it starts lying down
+    _, terms = on._compute_reward()
+    assert terms["launch"] == 0.0
+    stand = {"other_contacts": 0, "sole_contacts": 2, "base_z": 0.2, "upright": 0.99}
+    assert E.FigurobotGetupEnv._on_feet(stand, 0.13)
+    assert not E.FigurobotGetupEnv._on_feet({**stand, "other_contacts": 1}, 0.13)
+    assert not E.FigurobotGetupEnv._on_feet({**stand, "base_z": 0.12}, 0.13)
+    assert not E.FigurobotGetupEnv._on_feet({**stand, "upright": 0.8}, 0.13)
+    on.standing_report = lambda: {**stand, "standing": False, "head_z": 0.3}
+    _, terms = on._compute_reward()
+    assert terms["launch"] == 50.0
+    _, terms = on._compute_reward()
+    assert terms["launch"] == 0.0                # once, not per step
+    cut = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0), launch=(5, 0.13, 50.0),
+                              domain_rand=False, obs_noise=False)
+    cut.reset(seed=1)
+    for i in range(5):
+        _, _, te, tr, _ = cut.step(np.zeros(cut.nj, np.float32))
+    assert tr and not te
+    assert E.knobs_from_environ({"MICRODUCK_FIGUROBOT_LAUNCH": "60,0.13,50"})["launch"] == (60, 0.13, 50.0)
+
+
+@needs_model
 def test_a_flat_spawn_starts_AT_REST_and_resting_on_the_floor():
     """Settled, not arriving (the duck's `_getup_place` lesson) and not
     buried or floating (Asimov's rbound lesson)."""

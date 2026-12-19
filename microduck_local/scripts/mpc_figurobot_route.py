@@ -40,6 +40,20 @@ import numpy as np
 H_KNOTS, KNOT_S, NS, SIG, EXEC_S = 4, 0.15, 40, 0.35, 0.04
 #: EMA weight on the servo targets, as the env's `action_filter` (1 = none).
 BETA = [1.0]
+#: "argmin" = predictive sampling (pick the best plan), "mppi" = the
+#: cost-weighted MEAN of the plans: smooth commands, which a student can
+#: clone (`dagger_figurobot_route.py` could not clone the argmin's).
+MODE = ["argmin"]
+
+
+def pick(cands, costs):
+    if MODE[0] == "argmin":
+        return cands[int(np.argmin(costs))]
+    c = np.asarray(costs, float)
+    lam = max(0.2 * (np.median(c) - c.min()), 1e-6)
+    w = np.exp(-(c - c.min()) / lam)
+    w /= w.sum()
+    return np.tensordot(w, np.asarray(cands), axes=1)
 _W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0)
 _env = None
 _nsub = 4
@@ -140,7 +154,7 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
                 n = nominal.copy()
                 n[1:, free] += rng.normal(0, SIG, (H_KNOTS, len(free)))
                 cands.append(n)
-            nominal = cands[int(np.argmin(pool.map(_ev, [(s, c) for c in cands])))]
+            nominal = pick(cands, pool.map(_ev, [(s, c) for c in cands]))
             _advance(real, nominal, int(EXEC_S / 0.02), nsub)
             sh = EXEC_S / KNOT_S
             nominal = np.array([_ctrl_at(nominal, (i + sh) * KNOT_S) for i in range(H_KNOTS + 1)])
@@ -190,11 +204,13 @@ def main():
     ap.add_argument("--from", dest="start", default=None, metavar="FILE@T")
     ap.add_argument("--beta", type=float, default=1.0,
                     help="EMA on the servo targets, as the env's action_filter")
+    ap.add_argument("--mode", default="argmin", choices=("argmin", "mppi"))
     ap.add_argument("--real-dr", action="store_true",
                     help="randomise the controlled robot, not the planner's model")
     ap.add_argument("--bank", type=Path, default=None)
     ap.add_argument("--root", type=Path, default=Path(".cache/figurobot_routes"))
     a = ap.parse_args()
+    MODE[0] = a.mode
     if a.bank:
         bank(a.bank, a.specs, a.root)
     else:

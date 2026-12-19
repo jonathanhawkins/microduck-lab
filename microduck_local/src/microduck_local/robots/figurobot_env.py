@@ -144,7 +144,7 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE",
               "MICRODUCK_FIGUROBOT_TUCK", "MICRODUCK_FIGUROBOT_LOAD",
               "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
-              "MICRODUCK_FIGUROBOT_TRACK")
+              "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -191,6 +191,11 @@ def knobs_from_environ(environ=None) -> dict:
         out["state_bank"] = str(v[3])
     if env.get(KNOB_PREFIX + "TRACK"):
         out["track"] = float(env[KNOB_PREFIX + "TRACK"])
+    if env.get(KNOB_PREFIX + "LAUNCH"):
+        v = env[KNOB_PREFIX + "LAUNCH"].split(",")
+        if len(v) != 3:
+            raise ValueError("MICRODUCK_FIGUROBOT_LAUNCH is steps,base_z,bonus")
+        out["launch"] = (int(v[0]), float(v[1]), float(v[2]))
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -385,7 +390,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  pike_lean: tuple[float, float] = PIKE_LEAN, tuck: float = 0.0,
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
-                 state_bank: str | None = None, track: float = 0.0, **kwargs):
+                 state_bank: str | None = None, track: float = 0.0,
+                 launch: tuple[int, float, float] | None = None, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -448,6 +454,23 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: (0 = off); see `_track_term`.
         self.track = float(track)
         self._ref_i = -1
+        #: The LAUNCH subgoal, `(steps, base_z, bonus)` or None (off, the
+        #: default every other number here was measured under). A spawn
+        #: that starts OFF its feet (a non-sole contact, or the pelvis below
+        #: `base_z`) is paid `bonus` ONCE, the first step it is on its soles
+        #: alone with the pelvis >= `base_z` and upright >= LAUNCH_UPRIGHT;
+        #: if it has not got there by `steps`, the episode is TRUNCATED (a
+        #: time limit, so it bootstraps, not a penalty). Why: on the MPC
+        #: route the stand is two moves, a 0.5 s launch from the straddle
+        #: onto the feet and a rise from there, and the policies that own
+        #: the rise (`fig-v4b`) reach the launch's end 3/24 — exactly zero
+        #: action's 3/24 — because nothing pays for it until a stand that
+        #: the rise from 0.13 m rarely delivers. A chained subgoal: the
+        #: launch is paid where it ends, and the episode then runs on so
+        #: the rise is still practised from where the launch put it.
+        self.launch = None if launch is None else (
+            int(launch[0]), float(launch[1]), float(launch[2]))
+        self._launch_open = False
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -678,11 +701,21 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._phi_l = self.sole_load()
         self._phi_n = self._phi_narrow()
         self._dwell = 0
+        self._launch_open = (self.launch is not None
+                             and not self._on_feet(rep, self.launch[1]))
         self.prev_joint_vel = self._joint_vel().copy()
         self.trace: list[bool] = []
         return self._get_obs(), {}
 
     # ------------------------------------------------------------- reward
+
+    @staticmethod
+    def _on_feet(rep: dict, base_z: float) -> bool:
+        """On the soles ALONE, pelvis at least `base_z`, upright: where the
+        launch ends (see `launch`)."""
+        return bool(rep["other_contacts"] == 0 and rep["sole_contacts"] > 0
+                    and rep["base_z"] >= base_z
+                    and rep["upright"] >= LAUNCH_UPRIGHT)
 
     @staticmethod
     def _phi_head(rep: dict) -> float:
@@ -772,6 +805,10 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         terms["load"] = self.load * (phi_l - self._phi_l)
         self._phi_l = phi_l
         terms["track"] = self._track_term()
+        terms["launch"] = 0.0
+        if self._launch_open and self._on_feet(rep, self.launch[1]):
+            terms["launch"] = self.launch[2]
+            self._launch_open = False
         phi_n = self._phi_narrow()
         terms["narrow"] = self.narrow * (phi_n - self._phi_n)
         self._phi_n = phi_n
@@ -800,11 +837,17 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                           ).astype(np.float32)
             action = self._filt
         obs, reward, terminated, truncated, info = super().step(action)
+        if self._launch_open and self.step_count >= self.launch[0]:
+            truncated = True
         self.trace.append(self._dwell > 0)
         if terminated or truncated:
             info["getup"] = score_trace(self.trace)
         return obs, reward, terminated, truncated, info
 
+
+#: `_on_feet`: the launch ends upright at least this much (the MPC route
+#: passes 0.93 there).
+LAUNCH_UPRIGHT = 0.85
 
 #: The mass-to-feet gap at which `_phi_tuck` reaches zero.
 TUCK_GAP_M = 0.30

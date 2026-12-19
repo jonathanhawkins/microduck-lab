@@ -25,6 +25,19 @@ is no launch, and overwrites the rungs the student already had. Kept as the
 measured negative and as the shape of the loop — an expert worth cloning
 here must be SMOOTH (MPPI-weighted, or a trajectory optimiser), not this one.
 
+SECOND NULL (2026-12-19, `fig-dag2`): the smooth expert, as prescribed —
+`--mode mppi` (cost-weighted mean, lambda 0.2 x (median - min)), expert
+labels only in the launch (`--launch-z 0.21`: not standing, pelvis below
+0.21 m), and above it the label is a FROZEN copy of the student's own
+action (self-distillation), so the rungs it had are not overwritten. 6
+iterations, 7200 labels, BC mse 0.021. With the expert acting (p = 1.0)
+7/12 episodes reached standing height; with the student acting alone
+(iterations 4-5) 0/12 stood and the best pelvis was 0.25 then 0.14 m. On
+the launch subgoal (soles alone, pelvis >= 0.12 m within 1.2 s, 24 bank
+spawns from progress 0-0.45) it scores 3/24, the same as zero action and
+`fig-v4b`. A smooth expert did not make the launch clonable: the student
+cannot reproduce what a planner does from the TRUE state.
+
 Labels are taken only while NOT standing: the controller's own balance is a
 flail, and the hold is the student's (PPO's) to keep. The output is a run
 directory `train.py --init-from` takes, with the student's normaliser.
@@ -60,7 +73,7 @@ def expert_targets(pool, env, nominal, rng, beta):
         n = nominal.copy()
         n[1:, free] += rng.normal(0, M.SIG, (M.H_KNOTS, len(free)))
         cands.append(n)
-    return cands[int(np.argmin(pool.map(M._ev, [(s, c) for c in cands])))]
+    return M.pick(cands, pool.map(M._ev, [(s, c) for c in cands]))
 
 
 def main():
@@ -74,6 +87,10 @@ def main():
     ap.add_argument("--steps", type=int, default=120)
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--mode", default="mppi", choices=("argmin", "mppi"))
+    ap.add_argument("--launch-z", type=float, default=0.15,
+                    help="the expert labels only below this pelvis height; "
+                         "above it the label is the ORIGINAL student's own action")
     a = ap.parse_args()
 
     from stable_baselines3 import PPO
@@ -86,12 +103,16 @@ def main():
     mean, var, clip = vn.obs_rms.mean, vn.obs_rms.var, vn.clip_obs
     norm = lambda o: np.clip((o - mean) / np.sqrt(var + 1e-8), -clip, clip).astype(np.float32)
     pol = model.policy
+    import copy
+    teacher = copy.deepcopy(pol).eval()
+    M.MODE[0] = a.mode
 
-    def student(o):
+    def student(o, p=None):
+        p = p or pol
         with torch.no_grad():
             x = torch.as_tensor(norm(o))[None]
-            f = pol.extract_features(x, pol.features_extractor)
-            return pol.action_net(pol.mlp_extractor.forward_actor(f))[0].numpy()
+            f = p.extract_features(x, p.features_extractor)
+            return p.action_net(p.mlp_extractor.forward_actor(f))[0].numpy()
 
     lo, hi = (float(x) for x in a.band.split(","))
     env = FigurobotGetupEnv(seed=a.seed, action_filter=beta, state_prob=1.0,
@@ -103,15 +124,24 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with Pool(4, initializer=M._init, initargs=({"head": 6, "base": 3, "stand": 2}, beta)) as pool:
         for it in range(a.iters):
-            p_exp = 1.0 if it == 0 else 0.5 if it == 1 else 0.0
+            p_exp = [1.0, 0.7, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0][min(it, 7)]
             stood = labels = 0
+            tops = []
             t0 = time.time()
             for ep in range(a.episodes):
                 o, _ = env.reset(seed=a.seed * 1000 + it * 100 + ep)
                 q = env.data.qpos[env.joint_qpos_adr].copy()
                 nominal = np.tile(q, (M.H_KNOTS + 1, 1))
+                expert_on = False
+                top = 0.0
                 for t in range(a.steps):
-                    if not env.standing_report()["standing"]:
+                    rep = env.standing_report()
+                    top = max(top, rep["base_z"])
+                    if not rep["standing"] and rep["base_z"] < a.launch_z:
+                        if not expert_on:
+                            q = env.data.qpos[env.joint_qpos_adr].copy()
+                            nominal = np.tile(q, (M.H_KNOTS + 1, 1))
+                            expert_on = True
                         nominal = expert_targets(pool, env, nominal, rng, beta)
                         tgt = np.clip(M._ctrl_at(nominal, 0.0), env._jlo, env._jhi)
                         a_star = np.clip((tgt - env.default_pose) / scale,
@@ -123,11 +153,14 @@ def main():
                         nominal[-1] = nominal[-2]
                         act = a_star if rng.uniform() < p_exp else student(o)
                     else:
+                        expert_on = False
+                        X.append(o.copy()); Y.append(student(o, teacher))
                         act = student(o)
                     o, _, te, tr, info = env.step(act)
                     if te or tr:
                         break
                 stood += int(env.standing_report()["standing"])
+                tops.append(round(top, 3))
             # ---- fit the actor to every label so far (aggregated, DAgger)
             Xn = torch.as_tensor(np.array([norm(x) for x in X]))
             Yt = torch.as_tensor(np.array(Y))
@@ -142,7 +175,7 @@ def main():
                     loss = ((pol.action_net(pol.mlp_extractor.forward_actor(f)) - Yt[b]) ** 2).mean()
                     opt.zero_grad(); loss.backward(); opt.step()
             rec = dict(iter=it, p_expert=p_exp, episodes=a.episodes, stood_at_end=stood,
-                       labels=labels, dataset=len(X), bc_mse=float(loss), wall_s=round(time.time() - t0))
+                       labels=labels, dataset=len(X), top_base=tops, bc_mse=float(loss), wall_s=round(time.time() - t0))
             log.append(rec)
             print(json.dumps(rec), flush=True)
             model.save(str(a.out / "model.zip"))
