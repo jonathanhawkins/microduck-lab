@@ -124,6 +124,15 @@ by `setup.sh`; upstream no longer vendors them).
   is **22-24 of 24**. **Supine is 15/24** and it trained on prone. And it
   **sprawls 0.888 m** on the way up against a 0.215 m natural stance: a
   narrow get-up needs a narrow demonstration, not a better clone.
+- **A small one:** Figurobot's FR-R1 (1.36 kg, 27 joints, Apache-2.0,
+  fetched at a pinned sha with its LFS meshes verified) — `uv run
+  fetch-robot figurobot`. Its 90-obs contract is OURS (no vendor policy is
+  published). It rises from a deep squat and sits up from the floor; it does
+  NOT yet stand up from the floor — Track 15 of `docs/roadmap.md` has the
+  five faults a light body exposed (exploration noise, PPO's KL, a free
+  saturated output, snap-vs-ease, two pose-helper sign bugs) and every route
+  off the floor measured so far. The trainer's `--adaptive-kl 0.01` came
+  from this body; it is opt-in.
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen

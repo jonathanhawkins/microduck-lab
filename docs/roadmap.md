@@ -22655,3 +22655,43 @@ LEAN ladder, priced first: eased zero action stays **11/12 at lean
 0.3-0.6, 3/12 at 0.6-0.9, 0/12 at 0.9-1.2**, and from 1.2 the spawns are on
 hands and feet (`crouch_lean` / `pike_lean`, knobs CROUCH's 6th-7th values
 and PIKE).
+
+### Results, and what the lean ladder settled (2026-12-19)
+
+| policy | spawns (paired, noise + DR + delay, dc, EMA 0.1) | eased zero action | policy |
+|---|---|---|---|
+| `fig-lean1` (`--pick`) | deep squat, knee 1.5-1.8, lean 0.3-0.9, 24 eps | 11/24 stay | **16/24 stay**; of 15 that start below the bar, 7 rise and all 7 stay |
+| `fig-lean1` by lean band, 16 eps each | 0.3-0.6 / 0.6-0.9 / 0.9-1.2 / pike | 15 / 2 / 0 / 0 | 15 / **6** / 0 / 0 |
+| `fig-floor1` | flat on back, front or side, 12 eps | 0 sits | **upright sit 8-11/12** (head 0.25, upright 0.97), **0/24 stand** |
+
+Rendered: from a deep squat it rises to a still stand in ~1 s; from the floor
+it sits up in ~1 s from any side and holds a split-leg sit to the buzzer.
+
+**Nulls, each with its number:** the pike rungs (`fig-lean2`, 0/16 at every
+lean >= 0.9, = zero action); CEM over symmetric 3-keyframe open-loop
+trajectories from the pike (640 rollouts, with and without the filter, 0/12
+held out — the feet cannot be walked in under a loaded pike symmetrically);
+the turned-out FROG squat. That last one is the most interesting thing found:
+a CEM over turn-out poses found a squat held on the **soles alone with the
+pelvis 2.5 cm off the floor** (hip yaw 1.47, ankle roll -1.57, knee 1.08 —
+the ankle-ROLL axis carries the shin tilt the 0.58 rad pitch axis cannot),
+which is sit height on feet only. But it does not hold under domain
+randomisation (0/8), every pose 0.2-0.7 of the way from it to the stance
+collapses to a sit while 0.8 is already standing (a cliff, not a ladder), and
+CEM over frog -> stand trajectories reaches a sit and no further (0/12).
+
+**Next, in order of expected value:**
+1. **Asymmetric routes.** Every search here was mirror-symmetric. Walking the
+   feet in under a pike one at a time, or a half-kneel reached by rolling
+   onto one hip, are both outside every space searched. A one-leg-at-a-time
+   keyframe search from the pike is the cheapest next probe.
+2. **The frog squat as a TRAINED rung.** It exists at sit height; it is
+   fragile, not absent. A policy holding it actively (rather than open loop)
+   under DR is the measurement that decides whether the sit is really a dead
+   end.
+3. Only then more reward: the economy was never the blocker here — every
+   rung that had an anchor learned, every one without one did not.
+
+All three settled the same way the Asimov's did: **price the do-nothing
+policy on the rung before training it**. Every null in this track is a rung
+where it scored 0.

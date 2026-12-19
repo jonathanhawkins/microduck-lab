@@ -25,13 +25,13 @@ FIGUROBOT_GETUP = Behavior(
     how_it_learns=(
         "It starts in a deep squat, where simply easing its joints back to "
         "its normal stance already stands it up, and learns to do that "
-        "reliably; then from every squat depth and every lean up to 45 deg; "
-        "then from tipping over and from lying flat. Its commands are "
-        "smoothed (a 0.2 s ease) so a light robot's own exploration does not "
-        "knock it over. It is paid for raising its head and turning upright — "
-        "only for the CHANGE, so wriggling earns nothing — then a salary for "
-        "every moment it stands on its feet alone with its head up, and "
-        "charged for being airborne, and for fidgeting once it is up."
+        "reliably; then from squats leaning further and further forward; "
+        "then from lying flat. Its commands are smoothed (a 0.2 s ease) so a "
+        "light robot's own exploration does not knock it over. It is paid "
+        "for raising its head and turning upright — only for the CHANGE, so "
+        "wriggling earns nothing — then a salary for every moment it stands "
+        "on its feet alone with its head up. From the floor it currently "
+        "learns to sit up, not to stand: see Track 15 in docs/roadmap.md."
     ),
     keywords=("get up", "get up off the floor", "stand up", "get back up",
               "recover", "fallen over", "pick itself up", "getup"),
@@ -54,6 +54,11 @@ FIGUROBOT_GETUP = Behavior(
         RewardTerm("flight_penalty", "charged for every moment nothing touches the floor",
                    1.0, _env_owned, is_penalty=True),
     ),
+    # The recipe that MEASURED best (Track 15). Two designs were nulls and are
+    # not here: squats tipped 0-45 deg (a squat tipped even 10 deg ends lying
+    # flat — no intermediate states) and hands-and-feet pikes (0/16 at every
+    # lean >= 0.9, the same as doing nothing). From the floor this sits up
+    # and stops: standing up from the floor is OPEN on this body.
     curriculum=(
         CurriculumStage(
             "rise from a deep squat", 1_500_000,
@@ -61,30 +66,24 @@ FIGUROBOT_GETUP = Behavior(
              "MICRODUCK_FIGUROBOT_TILT": "20,180",
              "MICRODUCK_FIGUROBOT_CROUCH": "1.0,0,10,1.0,1.8"},
             detail="Every episode starts in a held squat, knees 1.0-1.8 rad. "
-                   "Zero action eased through the filter already stands 12 "
-                   "of 16 here: the anchor."),
+                   "Easing back to the stance already stands 13 of 16 from "
+                   "the deepest band: the anchor."),
         CurriculumStage(
-            "every squat and lean", 2_000_000,
-            {"MICRODUCK_FIGUROBOT_FILTER": "0.1",
-             "MICRODUCK_FIGUROBOT_TILT": "20,180",
-             "MICRODUCK_FIGUROBOT_CROUCH": "1.0,0,45,0.4,1.8"},
-            detail="Any squat depth, tipped up to 45 deg off its feet."),
-        CurriculumStage(
-            "squats and falls", 3_000_000,
-            {"MICRODUCK_FIGUROBOT_FILTER": "0.1",
-             "MICRODUCK_FIGUROBOT_TILT": "20,180",
-             "MICRODUCK_FIGUROBOT_CROUCH": "0.5,0,90,0.4,1.8"},
-            detail="Half the episodes start falling or fallen (20-180 deg), "
-                   "half crouched and tipped up to 90 deg."),
-        CurriculumStage(
-            "from the floor", 4_000_000,
+            "lean further out", 1_500_000,
             {"MICRODUCK_FIGUROBOT_FILTER": "0.1",
              "MICRODUCK_FIGUROBOT_TILT": "80,180",
-             "MICRODUCK_FIGUROBOT_CROUCH": "0.3,0,90,0.4,1.8"},
-            detail="The real thing: 70 % lying flat on back, front or side, "
-                   "settled limp; 30 % rehearsing the squats."),
+             "MICRODUCK_FIGUROBOT_CROUCH": "1.0,0,0,1.5,1.8,0.3,1.2"},
+            detail="Deep squats leaning 0.3-1.2 rad forward. Doing nothing "
+                   "stands 15/16, 2/16 and 0/16 as the lean grows."),
+        CurriculumStage(
+            "from the floor", 5_000_000,
+            {"MICRODUCK_FIGUROBOT_FILTER": "0.1",
+             "MICRODUCK_FIGUROBOT_TILT": "80,180",
+             "MICRODUCK_FIGUROBOT_CROUCH": "0.3,0,5,1.0,1.8"},
+            detail="70 % lying flat (settled limp), 30 % rehearsing squats. "
+                   "Measured: it learns to SIT UP from any side, not to stand."),
     ),
-    default_steps=10_500_000,
+    default_steps=8_000_000,
     episode_s=6.0,
     success_metric="rises AND is still standing at the buzzer (`score_trace`), "
                    "from flat spawns, noise + DR + delay on, dc envelope, "
