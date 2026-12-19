@@ -22,6 +22,7 @@ from . import ball as _ball
 from . import core as _core
 from . import dribble as _dribble
 from . import env as _envm
+from . import figurobot_tasks as _figurobot_tasks
 from . import g1_tasks as _g1_tasks
 from . import gazewalk as _gazewalk
 from . import getup as _getup
@@ -37,7 +38,7 @@ from . import poses as _poses
 _SUBMODULES = [_core, _poses, _headstand, _backflip, _airflip, _imitate, _kick, _dribble,
                _gazewalk,
                _getup, _locomotion, _ball, _lastmetre, _g1_tasks, _asimov_tasks, _mars_tasks,
-               _moss_tasks,
+               _moss_tasks, _figurobot_tasks,
                _envm]
 
 # The BARE submodule names. `from . import core as _core` binds `_core` here

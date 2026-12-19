@@ -1,0 +1,608 @@
+"""Figurobot FR-R1 envs: a minimal walk env and THE GET-UP.
+
+The get-up is built from what the Asimov 1 and Microduck get-ups cost to
+learn (`AGENTS.md`, `behaviors/getup.py`, `robots/asimov_env.py`). Each lesson
+below names the line of code that carries it, so a reader can check the
+carrying rather than take it on trust:
+
+1. **The motor model is the published speed-torque line, from step one.**
+   Asimov's get-up exceeded its vendor's ratings on 82 % of rise frames and
+   went 48/48 -> 0/48 once the real envelope was applied. Here `actuator`
+   defaults to `"dc"` (`FigurobotWalkEnv.MOTOR_ENV`) and the flat clamp is the
+   opt-out, not the default.
+2. **Exploration is a CURRICULUM problem, so the world is laddered and the pay
+   is not** (the duck's tilt ladder, `behaviors/getup.py`): `tilt_range`
+   walks the spawn from "tipping over, still catchable" to "flat on the
+   floor". Every rung has the SAME reward.
+3. **Start from settled states, not arriving ones** (the duck's `_getup_place`
+   and Asimov's `settle_onto_floor`): a flat spawn is placed by its COLLISION
+   GEOMS' world AABBs, never a bounding sphere (Asimov's rbound error was
+   63 mm), then let go LIMP (`kp 0`, the vendor's own `kd` — Menlo's
+   "limp is Kp 0, Kd>0, not zero torque") until it comes to rest.
+4. **No termination at all.** Asimov's cut armed on `trunk_z < start - 0.15`
+   ended its low rungs in 7-9 steps and nothing could be taught there; a cut
+   armed by success pays failure in episode length. Every episode here runs
+   its full `max_episode_s`, and `test_figurobot` prices zero action's
+   length.
+5. **Signed shaping, never best-so-far.** Three monotone terms on Asimov
+   (`arm_push`, `tuck`, `rotate`) read zero exactly where they were needed.
+   `rise` and `rotate` here are potential DIFFERENCES (head height,
+   uprightness): dense from step one, negative when the robot sinks, zero
+   round any closed cycle — so flailing cannot farm them.
+6. **A held state needs a per-step salary**, ramped by dwell so dwelling beats
+   flickering (`stand`). A best-so-far term pays for touching a stand, never
+   for holding one.
+7. **One definition of standing, here, called by every scorer**
+   (`standing_report`): trunk up, upright, HEAD up (the duck's rungs 3-5 kept
+   the trunk and lost the head, because nothing priced head height) and
+   NOTHING BUT SOLES on the floor, read off MuJoCo's contact list.
+8. **A get-up that hops is not a get-up** (Asimov passed its pose test 23/24
+   while airborne 1.04 s of 3.4): `flight_penalty` charges every step with no
+   floor contact at all.
+9. **Stillness is priced where it is wanted and nowhere else**:
+   `joint_vel_penalty` and `home` are gated on `standing`, so neither can
+   price the rise (the "hoist only what cannot price the task" rule).
+"""
+
+from __future__ import annotations
+
+import os
+
+import mujoco
+import numpy as np
+
+from .. import contract as C
+from ..walk_env import MicroduckWalkEnv
+from . import figurobot_walk as W
+
+#: Episode length. 6 s: the duck rose in 0.2-1.3 s and Asimov in ~3.4 s; a
+#: 0.62 m robot is the duck's scale, and the last 2 s are the HOLD.
+EPISODE_S = 6.0
+
+#: Measured by `figurobot_walk.measure_stand` (3 s settle, zero action).
+HEAD_STAND_Z = 0.5435
+BASE_STAND_Z = 0.3055
+
+#: `standing_report`'s thresholds. 0.80 / 0.85 of the measured stand: a
+#: squat with the feet under it and the head up is not yet standing; 0.9 on
+#: the trunk's up-axis is 25.8 deg of lean.
+STAND_BASE_FRAC = 0.80
+STAND_HEAD_FRAC = 0.85
+STAND_UPRIGHT = 0.90
+
+#: The tilt ladder's final rung: flat on the floor, every side.
+TILT_FLAT = (80.0, 180.0)
+#: Spawns tilted at least this far are SETTLED limp before the episode starts
+#: (lying); lighter tilts start mid-fall, which is the point of those rungs.
+SETTLE_ABOVE_DEG = 75.0
+SETTLE_S = 1.5
+
+#: THE CROUCH FAMILY — the task's own states, not a cache that happened to
+#: plug in (AGENTS.md, 2026-10-08). MEASURED open loop under the dc envelope
+#: (`tests/test_figurobot.test_a_deep_squat_HOLDS_on_the_soles`): ramped from
+#: the stance, a squat with the knees at 1.5-1.8 rad, the ankles at their
+#: -0.58 dorsiflexion limit and a 0.3-0.6 rad lean holds on its soles for 6 s
+#: with the trunk at 0.19-0.23 m (62-74 % of standing). So the END of a rise
+#: is physically there and recoverable. A crouch tilted FORWARD and settled
+#: under its servos lands on knees and hands (all fours); tilted BACK it sits
+#: with its knees tucked — the two states a policy that has learned to sit
+#: up (stage 1, 600 k steps: it sits up from supine and parks there, legs
+#: straight out) cannot reach by accident.
+#:
+#: THE SAMPLED REGION IS THE MEASURED ONE, and the first version was not. It
+#: drew knee 0.8-1.9, lean 0-0.6, arms -0.3-1.2 and a 10 % joint jitter, and
+#: scored on zero action (`scripts/probe_figurobot_crouch.py`) only 7 of 16
+#: draws even STARTED on their feet at tilt 0 — 1 of 16 over the trained
+#: 0-90 deg — so `fig-getup-v2` trained 1.9 M steps on a "crouch" family that
+#: was a second lying family, with no anchor, and learned to sit. Inside the
+#: region the open-loop sweep measured as holdable, 14-15 of 16 start on their
+#: feet and ZERO ACTION STANDS UP from 6-8 of 16: the do-nothing policy
+#: succeeds there, which is what makes it an anchor.
+#:
+#: Then a SECOND fault, in the pose rather than the region: `crouch_pose`
+#: pinned the ankle at its limit at every depth, so shallow squats (knee
+#: 0.3-0.9) fell under zero action 0/48. With the ankle following the
+#: stance's ratio, the do-nothing policy stands from them 10/12, 8/12 and
+#: 7/12 at knee 0.3-0.6, 0.6-0.9 and 0.9-1.2 — DEPTH is now a ladder whose
+#: shallow end is solved by doing nothing, which is what a reverse curriculum
+#: needs (`crouch_knee`, the CROUCH knob's 4th and 5th values). Lean only
+#: helps once the ankle is at its limit (at knee 0.3-1.2 a 0.3-0.6 lean drops
+#: zero action to 1/12; at 1.5-1.8 it lifts it 0 -> 4/12), so the lean is
+#: drawn from 0-0.3 and pushed forward with depth past the ankle's limit.
+CROUCH_KNEE = (0.4, 1.8)
+CROUCH_LEAN = (0.0, 0.3)
+CROUCH_LEAN_PER_KNEE = 0.5   # extra lean per rad of knee past ANKLE_LIMIT_KNEE
+ANKLE_LIMIT_KNEE = 0.58 / 0.55
+CROUCH_SETTLE_S = 0.8
+CROUCH_ARM = (0.0, 1.0)
+CROUCH_JITTER = 0.03
+
+KNOB_PREFIX = "MICRODUCK_FIGUROBOT_"
+#: Every knob this module reads from the environment, and what it sets. An
+#: unknown `MICRODUCK_FIGUROBOT_*` key RAISES — "a knob nothing reads trains a
+#: different experiment under the right name" (AGENTS.md).
+#: Spelled out in full on purpose: `viz_server.known_env_keys` finds knobs by
+#: scanning the source for literal names, and a composed one is invisible to it.
+KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
+              "MICRODUCK_FIGUROBOT_JITTER", "MICRODUCK_FIGUROBOT_CROUCH",
+              "MICRODUCK_FIGUROBOT_FILTER")
+KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
+
+
+def knobs_from_environ(environ=None) -> dict:
+    """The get-up knobs a TRAINER reads, so they land in `run.json`."""
+    env = os.environ if environ is None else environ
+    unknown = [k for k in env if k.startswith(KNOB_PREFIX)
+               and k[len(KNOB_PREFIX):] not in KNOBS]
+    if unknown:
+        raise ValueError(f"unknown knob(s) {unknown}; this body reads "
+                         f"{[KNOB_PREFIX + k for k in KNOBS]}")
+    out: dict = {}
+    if env.get(KNOB_PREFIX + "TILT"):
+        lo, hi = (float(x) for x in env[KNOB_PREFIX + "TILT"].split(","))
+        out["tilt_range"] = (lo, hi)
+    if env.get(KNOB_PREFIX + "JITTER"):
+        out["joint_jitter"] = float(env[KNOB_PREFIX + "JITTER"])
+    if env.get(KNOB_PREFIX + "CROUCH"):
+        v = [float(x) for x in env[KNOB_PREFIX + "CROUCH"].split(",")]
+        if len(v) not in (3, 5):
+            raise ValueError("MICRODUCK_FIGUROBOT_CROUCH is p,tilt_lo,tilt_hi"
+                             "[,knee_lo,knee_hi]")
+        out["crouch_prob"] = v[0]
+        out["crouch_tilt"] = (v[1], v[2])
+        if len(v) == 5:
+            out["crouch_knee"] = (v[3], v[4])
+    if env.get(KNOB_PREFIX + "FILTER"):
+        out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
+    out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
+    return out
+
+
+class FigurobotWalkEnv(MicroduckWalkEnv):
+    """The walking env on Figurobot, in this repo's 90-float layout.
+
+    Not trained yet: its air-time window and pose weights are UNMEASURED for
+    this body (the G1 lesson — the duck's window paid on 0 % of G1 swings).
+    It exists so the get-up subclasses a body-correct env, and so a future
+    walker shares the get-up's observation contract.
+    """
+
+    W_HEAD_POSE = 0.0
+    MOTOR_ENV = KNOB_PREFIX + "MOTOR"
+    #: The published speed-torque line (`figurobot_walk.motor_limits`).
+    MOTOR_MODEL_CLS = W._dc_motor_cls()
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("robot", W.spec())
+        act = kwargs.get("actuator_force") or kwargs.get("actuator") or ""
+        act = str(act or os.environ.get(self.MOTOR_ENV, "") or "dc").strip().lower()
+        if act == "bam":
+            raise ValueError("actuator='bam' is the duck's XL330 model; "
+                             "Figurobot runs 'dc' (published) or 'xml'")
+        kwargs["actuator_force"] = act
+        kwargs.pop("actuator", None)
+        super().__init__(*args, **kwargs)
+        self._head_id = self.model.body(W.HEAD_BODY).id
+        floor = self.model.geom("floor").id
+        self._floor_geom = floor
+        self._sole_ids = frozenset(self.model.geom(n).id
+                                   for n in ("l_sole", "r_sole"))
+
+    def _get_obs(self) -> np.ndarray:
+        gyro = self._gyro.astype(np.float32)
+        gravity = self._projected_gravity()
+        joint_pos = self._joint_pos_rel()
+        joint_vel = self._joint_vel()
+        self.prev_joint_vel = joint_vel
+        if self.obs_noise:
+            r, s, nj = self._rng, self.robot, self.nj
+            gyro = gyro + r.uniform(-s.noise_gyro, s.noise_gyro, 3).astype(np.float32)
+            gravity = gravity + r.uniform(-s.noise_gravity, s.noise_gravity, 3).astype(np.float32)
+            joint_pos = joint_pos + r.uniform(-s.noise_joint_pos, s.noise_joint_pos, nj).astype(np.float32)
+            joint_vel = joint_vel + r.uniform(-s.noise_joint_vel, s.noise_joint_vel, nj).astype(np.float32)
+        obs = np.empty(self.robot.obs_dim, np.float32)
+        obs[slice(*W.OBS_ANG_VEL)] = gyro * W.ANG_VEL_SCALE
+        obs[slice(*W.OBS_GRAVITY)] = gravity
+        obs[slice(*W.OBS_COMMAND)] = self.twist_cmd
+        obs[slice(*W.OBS_JOINT_POS)] = joint_pos
+        obs[slice(*W.OBS_JOINT_VEL)] = joint_vel * W.JOINT_VEL_SCALE
+        obs[slice(*W.OBS_LAST_ACTION)] = self.last_action
+        return obs
+
+    def _sample_commands(self) -> None:
+        r, s = self._rng, self.robot
+        if r.uniform() < 0.2:
+            self.twist_cmd[:] = 0.0
+        else:
+            self.twist_cmd[:] = (r.uniform(*s.lin_vel_x_range),
+                                 r.uniform(*s.lin_vel_y_range),
+                                 r.uniform(*s.ang_vel_z_range))
+
+    def _compute_reward(self):
+        reward, terms = super()._compute_reward()
+        head = terms.pop("head_pose", 0.0)
+        return float(reward - head), terms
+
+    # ------------------------------------------------- shared measurements
+
+    def floor_contacts(self) -> tuple[int, int]:
+        """`(geoms touching the floor that are NOT soles, soles touching)`,
+        from MuJoCo's contact list — never a clearance threshold."""
+        d, floor = self.data, self._floor_geom
+        other = soles = 0
+        for c in d.contact[:d.ncon]:
+            if c.geom1 == floor:
+                g = c.geom2
+            elif c.geom2 == floor:
+                g = c.geom1
+            else:
+                continue
+            if c.dist > 0.002:
+                continue
+            if g in self._sole_ids:
+                soles += 1
+            else:
+                other += 1
+        return other, soles
+
+    def standing_report(self) -> dict:
+        """THE definition of standing on this body. Every scorer calls it."""
+        base_z = float(self.data.xpos[self.trunk_body_id][2])
+        head_z = float(self.data.xpos[self._head_id][2])
+        up = float(self.data.xmat[self.trunk_body_id][8])
+        other, soles = self.floor_contacts()
+        standing = is_standing(base_z, head_z, up, other, soles)
+        return {"standing": bool(standing), "base_z": base_z, "head_z": head_z,
+                "upright": up, "other_contacts": other, "sole_contacts": soles}
+
+
+def is_standing(base_z: float, head_z: float, upright: float,
+                other_contacts: int, sole_contacts: int) -> bool:
+    """The five clauses, as a pure function so each can be tested ALONE."""
+    return bool(base_z >= STAND_BASE_FRAC * BASE_STAND_Z
+                and head_z >= STAND_HEAD_FRAC * HEAD_STAND_Z
+                and upright >= STAND_UPRIGHT
+                and other_contacts == 0 and sole_contacts > 0)
+
+
+def make_figurobot_env(**kwargs) -> FigurobotWalkEnv:
+    return FigurobotWalkEnv(**kwargs)
+
+
+def _collision_hulls(model, geoms) -> list:
+    """`[(geom, hull vertices in the geom frame)]` for every mesh geom.
+
+    The hull MuJoCo itself built and collides against (`mesh_graph`: numvert,
+    numface, vert_edgeadr[numvert], vert_globalid[numvert], ...), so this is
+    the collision surface by definition rather than a second opinion of it.
+    """
+    out = []
+    for g in geoms:
+        if model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+            raise ValueError(f"collision geom {g} is not a mesh; "
+                             "_lowest_point only knows meshes")
+        mid = model.geom_dataid[g]
+        a = model.mesh_vertadr[mid]
+        v = np.asarray(model.mesh_vert[a:a + model.mesh_vertnum[mid]], float)
+        gadr = model.mesh_graphadr[mid]
+        if gadr < 0:
+            out.append((int(g), v))
+            continue
+        nv = int(model.mesh_graph[gadr])
+        ids = model.mesh_graph[gadr + 2 + nv:gadr + 2 + 2 * nv]
+        out.append((int(g), v[np.asarray(ids, int)]))
+    return out
+
+
+def _quat_axis_angle(axis, angle) -> np.ndarray:
+    axis = np.asarray(axis, float)
+    axis = axis / np.linalg.norm(axis)
+    s = np.sin(angle / 2.0)
+    return np.array([np.cos(angle / 2.0), *(axis * s)])
+
+
+def _quat_mul(a, b) -> np.ndarray:
+    out = np.empty(4)
+    mujoco.mju_mulQuat(out, np.asarray(a, float), np.asarray(b, float))
+    return out
+
+
+class FigurobotGetupEnv(FigurobotWalkEnv):
+    """Stand up from where it fell, and stay up — see the module docstring."""
+
+    # Weights. The salary dominates on purpose: a full rise is worth W_RISE +
+    # W_ROTATE in shaping ONCE, a stand held for the last 2 s is worth
+    # ~100 x W_STAND, so the shaping can only guide and never outbid holding.
+    W_RISE = 20.0            # head-height potential difference
+    W_ROTATE = 10.0          # uprightness potential difference
+    W_STAND = 1.0            # per standing step, ramped by dwell
+    W_HOME = 0.5             # per standing step, near the default stance
+    W_JOINT_VEL = 0.01       # per standing step, mean qd^2 (rad/s)^2
+    W_ACTION_RATE = 0.005    # every step, mean (a - a_prev)^2
+    W_FLIGHT = 1.0           # every step with nothing on the floor
+    #: Every step, mean(max(|a| - clip, 0)^2): EXACTLY zero inside the action
+    #: clip, so it cannot price the task. The base env feeds the RAW action
+    #: back as `last_action` and clips only what it applies, so without this
+    #: a saturated output is free. It was missing here — `fig-rc1` emitted a
+    #: deterministic -328 on its first step and ran away to -124,000 inside
+    #: five, every joint pinned, while zero action stood from the same
+    #: squats 9/16. The Asimov get-up recorded the same omission
+    #: (`AsimovGetupEnv._regulariser_terms`: raw |a| past the clip on 37 %
+    #: of steps); a charge that belongs to the ROBOT goes on every task.
+    W_OVER_CLIP = 1.0
+    DWELL_STEPS = 25         # 0.5 s to reach full salary
+    HOME_STD2 = 0.05
+
+    def __init__(self, *args, tilt_range: tuple[float, float] = TILT_FLAT,
+                 joint_jitter: float = 0.4, crouch_prob: float = 0.0,
+                 crouch_tilt: tuple[float, float] = (0.0, 120.0),
+                 crouch_knee: tuple[float, float] = CROUCH_KNEE,
+                 action_filter: float = 1.0, **kwargs):
+        kwargs.setdefault("max_episode_s", EPISODE_S)
+        kwargs["terminate_on_fall"] = False
+        kwargs["height_termination"] = False
+        # Shoves are a STANDING robot's problem; the get-up's own spawns are
+        # harder than any push, and a push mid-rise is noise in the curve.
+        kwargs.setdefault("push_robot", False)
+        super().__init__(*args, **kwargs)
+        self.tilt_range = (float(tilt_range[0]), float(tilt_range[1]))
+        self.joint_jitter = float(joint_jitter)
+        self.crouch_prob = float(crouch_prob)
+        self.crouch_tilt = (float(crouch_tilt[0]), float(crouch_tilt[1]))
+        self.crouch_knee = (float(crouch_knee[0]), float(crouch_knee[1]))
+        if not 0.0 < float(action_filter) <= 1.0:
+            raise ValueError(f"action_filter is an EMA weight in (0, 1], got {action_filter}")
+        #: `y += beta (a - y)` on the action before it is applied (1.0 = off).
+        #: WHY, measured open loop from deep squats (knee 1.2-1.8, 12 eps):
+        #: zero action SNAPS the servo targets to the stance and rises 6/12,
+        #: keeps 4/12; the same zero action through beta 0.1 (tau ~0.2 s)
+        #: rises 12/12, keeps 11/12 — and under std-0.6 white exploration
+        #: noise still rises 10/12 where unfiltered it rises 1/12. A 1.4 kg
+        #: body does not low-pass 50 Hz noise through its own inertia the way
+        #: a 32 kg Asimov does, so the filter does it. The filter STATE is
+        #: what `last_action` reports, so the observation stays Markov — and
+        #: a robot running this policy must run the same filter and report
+        #: the same state (recorded in run.json as `action_filter`).
+        self.action_filter = float(action_filter)
+        self._filt = np.zeros(self.nj, np.float32)
+        self._J = {n: i for i, n in enumerate(W.JOINT_NAMES)}
+        lo = self.model.jnt_range[[self.model.joint(n).id for n in W.JOINT_NAMES], 0]
+        hi = self.model.jnt_range[[self.model.joint(n).id for n in W.JOINT_NAMES], 1]
+        self._jlo, self._jhi = lo, hi
+        self._collide = np.array([g for g in range(self.model.ngeom)
+                                  if self.model.geom_contype[g]
+                                  and g != self._floor_geom])
+        self._hulls = _collision_hulls(self.model, self._collide)
+        self._act_gain = self.model.actuator_gainprm[self.ctrl_adr, 0].copy()
+        self._act_bias = self.model.actuator_biasprm[self.ctrl_adr, :3].copy()
+
+    # ------------------------------------------------------------- spawn
+
+    def _lowest_point(self) -> float:
+        """Lowest collision point, from each mesh geom's CONVEX HULL vertices
+        (what MuJoCo collides) placed in world — exact for this body, whose
+        every collision geom is a mesh.
+
+        NOT the geom AABB. That was the first version, borrowed from
+        `asimov_getup.body_lowest`, and `test_a_flat_spawn_starts_AT_REST...`
+        caught it: a box rotated into world is a BOUND, and on these meshes it
+        read 9-32 mm below the real surface of a robot lying at rest, so the
+        tilted (unsettled) spawns started up to 3 cm in the air. Asimov's
+        rbound trap in a new shape — every bound is wrong somewhere.
+        """
+        d = self.data
+        low = np.inf
+        for g, verts in self._hulls:
+            z = d.geom_xpos[g][2] + verts @ d.geom_xmat[g][6:9]
+            low = min(low, float(z.min()))
+        return low
+
+    def _settle_limp(self, seconds: float) -> None:
+        m, d = self.model, self.data
+        a = self.ctrl_adr
+        m.actuator_gainprm[a, 0] = 0.0
+        m.actuator_biasprm[a, 1] = 0.0
+        try:
+            for _ in range(int(round(seconds / m.opt.timestep))):
+                mujoco.mj_step(m, d)
+        finally:
+            m.actuator_gainprm[a, 0] = self._act_gain
+            m.actuator_biasprm[a, :3] = self._act_bias
+
+    def crouch_pose(self, knee: float, lean: float, arm: float) -> np.ndarray:
+        """A squat on flat feet: ankles at their dorsiflexion limit, hips
+        folded to keep the trunk over the feet plus `lean`, arms `arm` rad
+        forward. LEFT-side values; the right mirrors through each joint's OWN
+        default sign (`add-a-robot` 4b: a uniform sign swings one arm the
+        wrong way), which `test_crouch_pose_mirrors_the_default` pins."""
+        J, q = self._J, self.default_pose.astype(float).copy()
+        # The default stance bends the ankle 0.55x the knee (-0.22 at 0.40),
+        # which keeps shin and thigh at equal and opposite tilts, the mass
+        # over the feet. The first version pinned the ankle at its -0.58
+        # limit for EVERY depth, so a SHALLOW squat had the shins pitched far
+        # forward of the thighs and zero action fell from knee 0.3-0.9 in
+        # 0/48 episodes while succeeding from knee 1.2 — the anchor was
+        # missing exactly where it should be easiest. Follow the stance's
+        # ratio down to the limit; below it, `lean` carries the balance.
+        ankle = max(-0.58, -0.55 * knee)
+        hip = knee + ankle + lean
+        for side, sg in (("l", 1.0), ("r", -1.0)):
+            q[J[f"{side}_knee_pitch_joint"]] = knee
+            q[J[f"{side}_ankle_pitch_joint"]] = ankle
+            q[J[f"{side}_hip_pitch_joint"]] = sg * hip
+            # +LEFT shoulder pitch swings the hand FORWARD (forward
+            # kinematics: hand +0.155 m along the trunk's x at +1.0 rad). The
+            # first version wrote -sg*arm, so every "arms forward" squat had
+            # its arms swung BACK into the -0.8 rad stop; the mirror test
+            # passed because it checked symmetry, not direction.
+            q[J[f"{side}_shoulder_pitch_joint"]] = sg * arm
+        return np.clip(q, self._jlo + 0.02, self._jhi - 0.02)
+
+    def _settle_held(self, target, seconds: float) -> None:
+        """Let the pose settle under its OWN servos (and the dc envelope)."""
+        m, d = self.model, self.data
+        self._write_ctrl(target)
+        for _ in range(int(round(seconds / m.opt.timestep))):
+            if self._motor is not None:
+                self._motor.before_step()
+            mujoco.mj_step(m, d)
+
+    def spawn(self, tilt_deg: float | None = None,
+              family: str | None = None) -> float:
+        """Pose a fallen robot. Returns the tilt it used, degrees."""
+        r, m, d = self._rng, self.model, self.data
+        if family is None:
+            family = "crouch" if r.uniform() < self.crouch_prob else "fall"
+        self.spawn_family = family
+        rng_tilt = self.crouch_tilt if family == "crouch" else self.tilt_range
+        tilt = float(r.uniform(*rng_tilt) if tilt_deg is None else tilt_deg)
+        frac = min(1.0, tilt / 90.0)
+        half = 0.5 * (self._jhi - self._jlo)
+        if family == "crouch":
+            knee = r.uniform(*self.crouch_knee)
+            lean = (r.uniform(*CROUCH_LEAN) + CROUCH_LEAN_PER_KNEE
+                    * max(0.0, knee - ANKLE_LIMIT_KNEE))
+            base = self.crouch_pose(knee, lean, r.uniform(*CROUCH_ARM))
+            q = base + r.uniform(-1.0, 1.0, self.nj) * half * CROUCH_JITTER
+        else:
+            # The default pose, jittered by up to `joint_jitter` of each
+            # joint's half-range — more the flatter the fall, as a fallen
+            # robot's limbs are wherever the floor left them.
+            q = (self.default_pose
+                 + r.uniform(-1.0, 1.0, self.nj) * half * self.joint_jitter * frac)
+        q = np.clip(q, self._jlo + 0.02, self._jhi - 0.02)
+        d.qpos[self.joint_qpos_adr] = q
+        d.qvel[:] = 0.0
+        yaw = r.uniform(-np.pi, np.pi)
+        phi = r.uniform(-np.pi, np.pi)
+        if family == "crouch":
+            # Forward (onto knees and hands) or back (sitting on its heels),
+            # about the robot's own pitch axis — those are the route's states.
+            phi = yaw + np.pi / 2 + (np.pi if r.uniform() < 0.5 else 0.0)
+        q_tilt = _quat_axis_angle((np.cos(phi), np.sin(phi), 0.0), np.deg2rad(tilt))
+        q_yaw = _quat_axis_angle((0, 0, 1), yaw)
+        rq = self._root_qpos
+        q_root = _quat_mul(q_tilt, q_yaw)
+        if family == "crouch":
+            # Level the pose by its SOLE, not its pelvis. A squat's lean is
+            # in the hips, so a pelvis set upright pitches the feet off the
+            # floor by the lean and the robot tips back before the episode
+            # starts — the first version did exactly that, and every crouch
+            # spawn arrived lying flat, tilt 10 deg included.
+            d.qpos[rq + 3:rq + 7] = [1.0, 0.0, 0.0, 0.0]
+            mujoco.mj_kinematics(m, d)
+            sole = d.xquat[m.body(W.FOOT_BODIES[0]).id].copy()
+            level = np.array([sole[0], -sole[1], -sole[2], -sole[3]])
+            q_root = _quat_mul(q_root, level)
+        d.qpos[rq + 3:rq + 7] = q_root
+        d.qpos[rq:rq + 2] = 0.0
+        d.qpos[rq + 2] = 1.0
+        mujoco.mj_forward(m, d)
+        d.qpos[rq + 2] += -self._lowest_point() + 0.003
+        mujoco.mj_forward(m, d)
+        if family == "crouch":
+            self._settle_held(q, CROUCH_SETTLE_S)
+        elif tilt >= SETTLE_ABOVE_DEG:
+            self._settle_limp(SETTLE_S)
+        # The servos take over WHERE IT LIES, and the 0/1-step delay buffer
+        # holds that same target — not the default pose (the duck's
+        # `_getup_place` primes its BAM buffer for the same reason).
+        here = d.qpos[self.joint_qpos_adr].copy()
+        self._write_ctrl(here)
+        scale = np.asarray(self.robot.action_scale, np.float32)
+        self._delayed_action = np.clip(
+            (here - self.default_pose) / scale, -self._act_clip, self._act_clip
+        ).astype(np.float32)
+        if self.action_filter < 1.0:
+            # The filter starts at the target the servos already hold, and
+            # the observation says so: doing nothing EASES toward the stance.
+            self._filt = self._delayed_action.copy()
+            self.last_action = self._filt.copy()
+            self.prev_action = self._filt.copy()
+        mujoco.mj_forward(m, d)
+        return tilt
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed, options=options)
+        opts = options or {}
+        self.spawn_tilt = self.spawn(opts.get("tilt_deg"), opts.get("family"))
+        self._refresh_derived()
+        rep = self.standing_report()
+        self._phi_h = self._phi_head(rep)
+        self._phi_u = self._phi_up(rep)
+        self._dwell = 0
+        self.prev_joint_vel = self._joint_vel().copy()
+        self.trace: list[bool] = []
+        return self._get_obs(), {}
+
+    # ------------------------------------------------------------- reward
+
+    @staticmethod
+    def _phi_head(rep: dict) -> float:
+        return float(np.clip(rep["head_z"] / HEAD_STAND_Z, 0.0, 1.0))
+
+    @staticmethod
+    def _phi_up(rep: dict) -> float:
+        return 0.5 * (rep["upright"] + 1.0)
+
+    def _compute_reward(self):
+        rep = self.standing_report()
+        standing = rep["standing"]
+        self._dwell = self._dwell + 1 if standing else 0
+        phi_h, phi_u = self._phi_head(rep), self._phi_up(rep)
+        rise = self.W_RISE * (phi_h - self._phi_h)
+        rotate = self.W_ROTATE * (phi_u - self._phi_u)
+        self._phi_h, self._phi_u = phi_h, phi_u
+        terms = {"rise": rise, "rotate": rotate}
+        if standing:
+            ramp = min(1.0, self._dwell / self.DWELL_STEPS)
+            terms["stand"] = self.W_STAND * ramp
+            err = self._joint_pos_rel()
+            terms["home"] = self.W_HOME * float(
+                np.exp(-np.mean(err * err) / self.HOME_STD2))
+            qd = self._joint_vel()
+            terms["joint_vel_penalty"] = -self.W_JOINT_VEL * float(np.mean(qd * qd))
+        else:
+            terms["stand"] = terms["home"] = terms["joint_vel_penalty"] = 0.0
+        da = self.last_action - self.prev_action
+        terms["action_rate_penalty"] = -self.W_ACTION_RATE * float(np.mean(da * da))
+        terms["over_clip_penalty"] = -self.W_OVER_CLIP * float(np.mean(np.square(
+            np.maximum(np.abs(self.last_action) - self._act_clip, 0.0))))
+        other, soles = rep["other_contacts"], rep["sole_contacts"]
+        terms["flight_penalty"] = -self.W_FLIGHT if (other + soles) == 0 else 0.0
+        return float(sum(terms.values())), terms
+
+    def step(self, action):
+        if self.action_filter < 1.0:
+            self._filt = (self._filt + self.action_filter
+                          * (np.asarray(action, np.float32) - self._filt)
+                          ).astype(np.float32)
+            action = self._filt
+        obs, reward, terminated, truncated, info = super().step(action)
+        self.trace.append(self._dwell > 0)
+        if terminated or truncated:
+            info["getup"] = score_trace(self.trace)
+        return obs, reward, terminated, truncated, info
+
+
+#: A rise is this many consecutive standing steps (0.5 s); a STAY is standing
+#: on at least this fraction of the last `STAY_STEPS` steps (1 s).
+RISE_STEPS = 25
+STAY_STEPS = 50
+STAY_FRAC = 0.9
+
+
+def score_trace(trace) -> dict:
+    """`rose`, `stayed` and the time of the rise, from a per-step standing
+    trace — the ONE scorer, used by the env's info, the acceptance script
+    and the tests."""
+    t = np.asarray(trace, bool)
+    run, t_rise = 0, None
+    for i, s in enumerate(t):
+        run = run + 1 if s else 0
+        if run >= RISE_STEPS:
+            t_rise = (i - RISE_STEPS + 1) * C.CTRL_DT
+            break
+    tail = t[-STAY_STEPS:]
+    stayed = bool(len(tail) == STAY_STEPS and tail.mean() >= STAY_FRAC)
+    return {"rose": t_rise is not None, "stayed": stayed, "t_rise": t_rise}
