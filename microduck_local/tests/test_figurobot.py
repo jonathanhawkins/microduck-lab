@@ -272,6 +272,32 @@ def test_a_bank_spawn_starts_IN_the_recorded_state_and_only_in_its_band(tmp_path
 
 
 @needs_model
+def test_track_pays_only_ON_its_own_route_and_is_off_by_default(tmp_path):
+    """`track` follows the route the spawn came from, row by row, and stops
+    at that route's end — never into the next route in the bank."""
+    from microduck_local.robots import figurobot_env as E
+    src = E.FigurobotGetupEnv(seed=0, tilt_range=(80.0, 180.0))
+    src.reset(seed=1)
+    q = src.data.qpos.copy()
+    bank = tmp_path / "bank.npz"
+    np.savez(bank, qpos=np.array([q, q, q]), qvel=np.zeros((3, len(src.data.qvel))),
+             progress=np.array([0.0, 1.0, 0.0]), source=np.array(["a", "a", "b"]))
+    on = E.FigurobotGetupEnv(seed=0, state_prob=1.0, state_range=(0.0, 0.0),
+                             state_bank=str(bank), track=2.0,
+                             domain_rand=False, obs_noise=False)
+    on.reset(seed=3)
+    assert on._ref_i in (0, 2)
+    on._ref_i, on.step_count = 0, 0
+    assert on._track_term() == pytest.approx(2.0, rel=1e-6)      # ON the route
+    on.step_count = E.TRACK_ROW_STEPS * 2                         # row 2 is route "b"
+    assert on._track_term() == 0.0
+    off = E.FigurobotGetupEnv(seed=0, state_prob=1.0, state_range=(0.0, 0.0),
+                              state_bank=str(bank), domain_rand=False, obs_noise=False)
+    off.reset(seed=3)
+    assert off._track_term() == 0.0
+
+
+@needs_model
 def test_a_flat_spawn_starts_AT_REST_and_resting_on_the_floor():
     """Settled, not arriving (the duck's `_getup_place` lesson) and not
     buried or floating (Asimov's rbound lesson)."""

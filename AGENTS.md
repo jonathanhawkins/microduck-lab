@@ -132,7 +132,16 @@ by `setup.sh`; upstream no longer vendors them).
   five faults a light body exposed (exploration noise, PPO's KL, a free
   saturated output, snap-vs-ease, two pose-helper sign bugs) and every route
   off the floor measured so far. The trainer's `--adaptive-kl 0.01` came
-  from this body; it is opt-in.
+  from this body; it is opt-in. **The body CAN get up from the floor in
+  this physics**: a sampling MPC (`scripts/mpc_figurobot_route.py`), which
+  replans from the true state, stands from the policy's own straddle sit,
+  8 of 18 times, and 3 of 3 against a randomised plant it does not model.
+  Every open-loop search returned a sit. PPO trained from the controller's
+  states (`MICRODUCK_FIGUROBOT_STATES`) learned the top third of that route
+  and never the half-second launch out of the straddle. Four levers are
+  measured nulls there, DAgger off the controller included: a sampling
+  expert's commands are too jittery to clone. A floor stand is still 0/24
+  for every trained policy.
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen

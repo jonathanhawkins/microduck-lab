@@ -106,10 +106,17 @@ def _ev(args):
 
 
 def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
-        beta: float = 1.0):
+        beta: float = 1.0, real_dr: bool = False):
     _W.update(weights)
     BETA[0] = beta
     real = _mk()
+    if real_dr:
+        # The PLANT is randomised (friction, masses, gains — the env's own DR
+        # draw) and the planner is not: a route that survives this is not
+        # an artefact of the planner knowing the robot exactly.
+        from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+        real = FigurobotGetupEnv(seed=seed + 7, domain_rand=True, obs_noise=False,
+                                 tilt_range=(80.0, 180.0))
     real.reset(seed=seed)
     if start:
         f, tt = start.split("@")
@@ -183,13 +190,16 @@ def main():
     ap.add_argument("--from", dest="start", default=None, metavar="FILE@T")
     ap.add_argument("--beta", type=float, default=1.0,
                     help="EMA on the servo targets, as the env's action_filter")
+    ap.add_argument("--real-dr", action="store_true",
+                    help="randomise the controlled robot, not the planner's model")
     ap.add_argument("--bank", type=Path, default=None)
     ap.add_argument("--root", type=Path, default=Path(".cache/figurobot_routes"))
     a = ap.parse_args()
     if a.bank:
         bank(a.bank, a.specs, a.root)
     else:
-        run(a.seed, a.seconds, a.out, json.loads(a.weights), a.start, a.beta)
+        run(a.seed, a.seconds, a.out, json.loads(a.weights), a.start, a.beta,
+            a.real_dr)
 
 
 if __name__ == "__main__":

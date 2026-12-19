@@ -143,7 +143,8 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_JITTER", "MICRODUCK_FIGUROBOT_CROUCH",
               "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE",
               "MICRODUCK_FIGUROBOT_TUCK", "MICRODUCK_FIGUROBOT_LOAD",
-              "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES")
+              "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
+              "MICRODUCK_FIGUROBOT_TRACK")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -188,6 +189,8 @@ def knobs_from_environ(environ=None) -> dict:
         out["state_prob"] = float(v[0])
         out["state_range"] = (float(v[1]), float(v[2]))
         out["state_bank"] = str(v[3])
+    if env.get(KNOB_PREFIX + "TRACK"):
+        out["track"] = float(env[KNOB_PREFIX + "TRACK"])
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -382,7 +385,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  pike_lean: tuple[float, float] = PIKE_LEAN, tuck: float = 0.0,
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
-                 state_bank: str | None = None, **kwargs):
+                 state_bank: str | None = None, track: float = 0.0, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -440,6 +443,11 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             #: filter state), when recorded: a state reached with momentum
             #: is a different state if the servos start somewhere else.
             self._bank_filt = z["filt"] if "filt" in z.files else None
+            self._bank_src = z["source"] if "source" in z.files else None
+        #: Per-step weight of tracking the bank ROUTE a spawn came from
+        #: (0 = off); see `_track_term`.
+        self.track = float(track)
+        self._ref_i = -1
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -542,6 +550,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             family = ("crouch" if u < self.crouch_prob else
                       "pike" if u < self.crouch_prob + self.pike_prob else "fall")
         self.spawn_family = family
+        self._ref_i = -1
         if family == "bank":
             self._spawn_from_bank()
             return 0.0
@@ -638,6 +647,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         if idx.size == 0:
             raise ValueError(f"no bank state in progress band {self.state_range}")
         i = int(r.choice(idx))
+        self._ref_i = i
         d.qpos[:] = self._bank_qpos[i]
         d.qvel[:] = self._bank_qvel[i]
         rq = self._root_qpos
@@ -706,6 +716,27 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                 fz += abs(f6[0])
         return float(np.clip(fz / self._weight, 0.0, 1.0))
 
+    def _track_term(self) -> float:
+        """Reward for following the ROUTE a bank spawn was taken from: the
+        controller's REALISED joint angles and pelvis height, time-indexed
+        from the spawn (one bank row per `TRACK_ROW_STEPS` control steps),
+        until that route's last row. Zero for every other spawn. The
+        Asimov's `getup_ref` paid the same way along its authored waypoints;
+        here the waypoints are a motion the physics itself produced, and the
+        realised motion is smooth where the controller's COMMANDS were not
+        (`dagger_figurobot_route.py` cloned the commands and learned nothing)."""
+        if self.track <= 0.0 or self._ref_i < 0 or self._bank_src is None:
+            return 0.0
+        k = self._ref_i + self.step_count // TRACK_ROW_STEPS
+        if k >= len(self._bank_src) or self._bank_src[k] != self._bank_src[self._ref_i]:
+            return 0.0
+        ref = self._bank_qpos[k]
+        j = self.joint_qpos_adr
+        e = self.data.qpos[j] - ref[j]
+        dz = self.data.qpos[self._root_qpos + 2] - ref[self._root_qpos + 2]
+        return self.track * float(np.exp(-np.mean(e * e) / TRACK_STD2)
+                                  * np.exp(-(dz / TRACK_Z_STD) ** 2))
+
     def feet_apart(self) -> float:
         """Horizontal distance between the two ankles, m (0.07 in the
         stance). `fig-tuck1` reaches a MIDDLE SPLIT from the floor — soles
@@ -740,6 +771,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         phi_l = self.sole_load()
         terms["load"] = self.load * (phi_l - self._phi_l)
         self._phi_l = phi_l
+        terms["track"] = self._track_term()
         phi_n = self._phi_narrow()
         terms["narrow"] = self.narrow * (phi_n - self._phi_n)
         self._phi_n = phi_n
@@ -776,6 +808,12 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
 
 #: The mass-to-feet gap at which `_phi_tuck` reaches zero.
 TUCK_GAP_M = 0.30
+
+#: `_track_term`: one bank row per this many control steps (the MPC logs
+#: every 40 ms), and the joint / pelvis-height tolerances.
+TRACK_ROW_STEPS = 2
+TRACK_STD2 = 0.05
+TRACK_Z_STD = 0.04
 
 #: `_phi_narrow` is 1 at the stance's ankle spacing and 0 this much wider.
 NARROW_FEET_M = 0.07

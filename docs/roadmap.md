@@ -22695,3 +22695,116 @@ CEM over frog -> stand trajectories reaches a sit and no further (0/12).
 All three settled the same way the Asimov's did: **price the do-nothing
 policy on the rung before training it**. Every null in this track is a rung
 where it scored 0.
+
+### The floor, second pass: the body CAN get up; no policy here has learned to (2026-12-19)
+
+**Three signed shaping terms, three nulls.** Each is opt-in and OFF by
+default (`MICRODUCK_FIGUROBOT_TUCK` / `LOAD` / `NARROW`), and each is tested
+for zero-when-off and W x (Phi_end - Phi_start) when on.
+
+| run | added | from the floor (24 paired eps, DR + noise + delay) | what it found instead |
+|---|---|---|---|
+| `fig-tuck1` | mass-over-feet potential, 30 | 0/24 = zero action | the MIDDLE SPLIT: soles 0.556 m apart, pelvis 2.5 cm up, 92-94 % of the weight on the soles. This is the "frog squat" above, now reached from the floor |
+| `fig-load1` | + weight-on-soles potential, 30 | 0/24 | every episode ends in the split (feet 0.60-0.66 m, load 0.8-0.97). The split satisfies both terms |
+| `fig-narrow1` | + feet-together potential, 30 (stopped at 2.6 M) | — | narrow held at -17/episode; the split out-earned it |
+
+The split is a dead end by arithmetic, not reward: 0.28 m legs cannot lift a
+pelvis between feet 0.56 m apart without the feet sliding in.
+
+**A closed-loop controller gets up.** `scripts/mpc_figurobot_route.py` is
+predictive sampling. It runs 40 noisy 4-knot plans over a 0.6 s horizon,
+replans from the TRUE state every 40 ms, and steps the env's own model and
+`dc` envelope. Every open-loop search here (symmetric or per leg, from the
+floor, the pike or the split) returned a sit. This controller:
+
+- reached a turned-out plié ON THE SOLES from 2 of 11 floor spawns (pelvis
+  0.23-0.24 m, upright 0.94, soles carrying 94-100 %) and stood from it;
+- from `fig-floor1`'s own straddle sits, stood 8 of 18 times (7 of 12 in the
+  last batch). Every success started from the STRADDLE (feet 0.42 m apart),
+  not from the narrow sits;
+- stood 3 of 3 times against a domain-randomised plant it does not model
+  (`--real-dr`), so the route is not a planner artefact;
+- does it with the action filter in its loop at β 0.3, though at β 0.1 it
+  cannot even keep the plié. The 0.1 that the squat anchor needed is too
+  slow for the floor.
+
+The move is a launch out of the straddle into a fore-and-aft split, with the
+feet sliding on their edges while the soles carry nothing (load 0.00 for
+~0.3 s). It then walks the split closed into a stand. The controller's own
+balance after that is a flail, and it falls a second or two later.
+`runs/_renders/figurobot_floor_to_stand_hybrid.mp4` shows `fig-floor1`
+sitting up from the floor, then the controller standing from that exact sit
+(max joint discontinuity at the cut 0.003 rad). **It is labelled per frame:
+the second half is a privileged sim-only planner, not a policy.**
+
+**Training from the controller's states learned the top of the route and
+never the launch.** The controller's states became a spawn family
+(`MICRODUCK_FIGUROBOT_STATES`, `_spawn_from_bank`). The bank records the
+servo targets the controller held, so a spawn starts with its momentum
+intact. Bank progress 1.0 is the first STANDING frame, because the first bank
+put it at the end of the route and every "rise" in its top bands was a spawn
+that already stood (t_rise 0.00). The table scores 8 spawns per point on the
+straddle route `b3_sit2002`, with DR, noise and delay on:
+
+| t on route (pelvis) | zero action rises | `fig-v3a` | `fig-v3c` | `fig-v4b` | `fig-v5a` (DR off in training) | `fig-trk1` (+ route tracking, DR off) |
+|---|---|---|---|---|---|---|
+| 2.90 (0.235 m) | 8/8 | 8/8, stays 5/8 | — | 8/8, **stays 8/8** | 8/8, stays 7/8 | 8/8, stays 8/8 at 2.86 (scored DR off) |
+| 2.74 (0.217 m) | 0/8 | 1/8 at 2.70, 6/8 at 2.78 | — | **8/8, stays 3/8** | 5/8 | 5/8 |
+| 2.58 (0.198 m) | 0/8 | 0/8 | 6/8 at 2.50 | 6/8, stays 2/8 | 7/8 | 3/8 at 2.50 |
+| 2.34-2.42 (0.13-0.16 m) | 0/8 | 0/8 | 1/8 at 2.34 | 0/8 | 0/8 | 0/8 |
+| 1.6-2.3, the launch (< 0.12 m) | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 (0/8 with DR off too) | 0/8 |
+
+The anchor crept down the route one rung per stage, from where zero action
+already rises (t 2.86) to t 2.34, and stopped at the launch. Four levers were
+aimed at that half second, and each is a measured null there:
+
+1. **More, finer rungs** (`fig-v3a`..`v3d`, `v4a`..`v4b`). Seven routes in
+   the bank, 405 states. A band jump from 0.45 to 0.2 also REGRESSED
+   `fig-v3d`, from 6/8 at t 2.66 to 2/8.
+2. **Domain randomisation and noise off** (`fig-v5a`): still 0/8 below
+   t 2.46, so robustness is not what blocks it.
+3. **DAgger off the controller** (`scripts/dagger_figurobot_route.py`,
+   `fig-dag1`): 4 iterations and 4,440 labels fitted to MSE 0.019, and the
+   student then rose from NO point on the route, not even t 2.90 where zero
+   action rises 8/8. A sampling controller's commands jitter plan to plan,
+   the fit is their average, and the average is no launch. It also
+   overwrote the rungs the student had.
+4. **Tracking the controller's REALISED motion** (`MICRODUCK_FIGUROBOT_TRACK`,
+   the Asimov `getup_ref` idea; `fig-trk1`, 3 M steps): 0/8 below t 2.50,
+   and the hold got worse.
+
+**What this settles, and what it does not.** "This body cannot get up from
+the floor" is FALSE in this physics. A feedback controller does it,
+robustly to the plant, from the sit this repo's own policy reaches. "PPO
+here learns it" is false so far: the best policies (`fig-v4b`, `fig-v3c`)
+own the top third of the route and none owns the launch. The floor stand is
+still **0/24** for every trained policy.
+
+**Next, in order of expected value:**
+1. **A smooth expert, then DAgger.** MPPI-weight the plans instead of
+   taking the argmin, or run a trajectory optimiser over the straddle
+   launch. The DAgger loop is written; its expert was the problem.
+2. **A launch-only rung with a short horizon.** Episodes that start in the
+   straddle and end 0.6 s later, scored on reaching the t 2.4 states (pelvis
+   0.14 m, soles loaded) that `fig-v3c` already rises from. That is a
+   chained subgoal, not the full 6 s episode.
+3. **Handoff for the hold**, as on the Asimov: every route policy loses
+   stands it reached (`fig-v4b` stays 3/8 where it rises 8/8).
+   `fig-lean1` and zero action from the default stance are the candidates.
+
+Reproduce:
+
+```bash
+uv run python scripts/mpc_figurobot_route.py --seed 21 --seconds 5 --beta 0.3 \
+    --from .cache/figurobot_routes/sit2002.json@0 --out .cache/figurobot_routes/b3_sit2002_21.json
+uv run python scripts/mpc_figurobot_route.py --bank .cache/figurobot_routes/mpc_bank_b3v4.npz \
+    b3_sit2002_21.json@1.54-2.86:0-1   # ...one spec per route, as in this section
+MICRODUCK_FIGUROBOT_FILTER=0.3 MICRODUCK_FIGUROBOT_TILT=80,180 \
+MICRODUCK_FIGUROBOT_STATES=0.8,0.4,1.0,.cache/figurobot_routes/mpc_bank_b3v4.npz \
+MICRODUCK_FIGUROBOT_CROUCH=0.2,0,5,1.0,1.8 \
+    uv run python -m microduck_local.train --robot figurobot --task getup \
+    --envs 16 --steps 1500000 --run-name fig-v4b --init-from runs/fig-v4a --adaptive-kl 0.01
+```
+
+The sit states come from `fig-floor1` at seeds 2000-2011, run for 3 s with
+DR off and filter 0.1.
