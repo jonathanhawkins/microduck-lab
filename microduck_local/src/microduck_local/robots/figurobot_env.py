@@ -117,6 +117,22 @@ CROUCH_SETTLE_S = 0.8
 CROUCH_ARM = (0.0, 1.0)
 CROUCH_JITTER = 0.03
 
+#: The HANDS-AND-FEET pike: a squat folded so far forward (lean past the
+#: 1.2 rad at which the soles alone still carry it) that straight arms take
+#: the floor. Measured settled for 1 s: head 0.19-0.23 m on two soles and two
+#: hands, while the same fold with the arms not reaching drops onto its HEAD
+#: (0.055 m). It is the waypoint between the floor and the squat on this
+#: body: an upright SIT cannot be stood up from here (the ankles' 0.58 rad
+#: dorsiflexion leaves the pelvis ~6 cm behind the ankle even in the deepest
+#: feet-flat squat, so a seated robot cannot get its mass over its feet), and
+#: a tall or half kneel tips flat in every variant tried. The hop above it,
+#: bear (knee 1.8, lean 1.2) -> lean 0.6 -> stance, stands 8/8 open loop;
+#: easing straight to the stance from the bear stands 0/8, so the order of
+#: the joints matters and a policy has to learn it.
+PIKE_KNEE = (1.2, 1.8)
+PIKE_LEAN = (1.5, 2.1)
+PIKE_ARM = (1.6, 2.0)
+
 KNOB_PREFIX = "MICRODUCK_FIGUROBOT_"
 #: Every knob this module reads from the environment, and what it sets. An
 #: unknown `MICRODUCK_FIGUROBOT_*` key RAISES — "a knob nothing reads trains a
@@ -125,7 +141,7 @@ KNOB_PREFIX = "MICRODUCK_FIGUROBOT_"
 #: scanning the source for literal names, and a composed one is invisible to it.
 KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_JITTER", "MICRODUCK_FIGUROBOT_CROUCH",
-              "MICRODUCK_FIGUROBOT_FILTER")
+              "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -145,13 +161,22 @@ def knobs_from_environ(environ=None) -> dict:
         out["joint_jitter"] = float(env[KNOB_PREFIX + "JITTER"])
     if env.get(KNOB_PREFIX + "CROUCH"):
         v = [float(x) for x in env[KNOB_PREFIX + "CROUCH"].split(",")]
-        if len(v) not in (3, 5):
+        if len(v) not in (3, 5, 7):
             raise ValueError("MICRODUCK_FIGUROBOT_CROUCH is p,tilt_lo,tilt_hi"
-                             "[,knee_lo,knee_hi]")
+                             "[,knee_lo,knee_hi[,lean_lo,lean_hi]]")
         out["crouch_prob"] = v[0]
         out["crouch_tilt"] = (v[1], v[2])
-        if len(v) == 5:
+        if len(v) >= 5:
             out["crouch_knee"] = (v[3], v[4])
+        if len(v) == 7:
+            out["crouch_lean"] = (v[5], v[6])
+    if env.get(KNOB_PREFIX + "PIKE"):
+        v = [float(x) for x in env[KNOB_PREFIX + "PIKE"].split(",")]
+        if len(v) not in (1, 3):
+            raise ValueError("MICRODUCK_FIGUROBOT_PIKE is p[,lean_lo,lean_hi]")
+        out["pike_prob"] = v[0]
+        if len(v) == 3:
+            out["pike_lean"] = (v[1], v[2])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -337,7 +362,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  joint_jitter: float = 0.4, crouch_prob: float = 0.0,
                  crouch_tilt: tuple[float, float] = (0.0, 120.0),
                  crouch_knee: tuple[float, float] = CROUCH_KNEE,
-                 action_filter: float = 1.0, **kwargs):
+                 action_filter: float = 1.0, pike_prob: float = 0.0,
+                 crouch_lean: tuple[float, float] | None = None,
+                 pike_lean: tuple[float, float] = PIKE_LEAN, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -364,6 +391,14 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: a robot running this policy must run the same filter and report
         #: the same state (recorded in run.json as `action_filter`).
         self.action_filter = float(action_filter)
+        self.pike_prob = float(pike_prob)
+        #: None = the depth-scaled default lean; a range = drawn flat from it
+        #: (the lean LADDER: squat -> bear -> pike, one rung at a time).
+        self.crouch_lean = None if crouch_lean is None else (
+            float(crouch_lean[0]), float(crouch_lean[1]))
+        self.pike_lean = (float(pike_lean[0]), float(pike_lean[1]))
+        if self.crouch_prob + self.pike_prob > 1.0 + 1e-9:
+            raise ValueError("crouch_prob + pike_prob exceeds 1")
         self._filt = np.zeros(self.nj, np.float32)
         self._J = {n: i for i, n in enumerate(W.JOINT_NAMES)}
         lo = self.model.jnt_range[[self.model.joint(n).id for n in W.JOINT_NAMES], 0]
@@ -452,18 +487,29 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         """Pose a fallen robot. Returns the tilt it used, degrees."""
         r, m, d = self._rng, self.model, self.data
         if family is None:
-            family = "crouch" if r.uniform() < self.crouch_prob else "fall"
+            u = r.uniform()
+            family = ("crouch" if u < self.crouch_prob else
+                      "pike" if u < self.crouch_prob + self.pike_prob else "fall")
         self.spawn_family = family
-        rng_tilt = self.crouch_tilt if family == "crouch" else self.tilt_range
+        held = family in ("crouch", "pike")
+        rng_tilt = (self.crouch_tilt if family == "crouch" else
+                    (0.0, 0.0) if family == "pike" else self.tilt_range)
         tilt = float(r.uniform(*rng_tilt) if tilt_deg is None else tilt_deg)
         frac = min(1.0, tilt / 90.0)
         half = 0.5 * (self._jhi - self._jlo)
         if family == "crouch":
             knee = r.uniform(*self.crouch_knee)
-            lean = (r.uniform(*CROUCH_LEAN) + CROUCH_LEAN_PER_KNEE
+            lean = (r.uniform(*self.crouch_lean) if self.crouch_lean is not None
+                    else r.uniform(*CROUCH_LEAN) + CROUCH_LEAN_PER_KNEE
                     * max(0.0, knee - ANKLE_LIMIT_KNEE))
             base = self.crouch_pose(knee, lean, r.uniform(*CROUCH_ARM))
             q = base + r.uniform(-1.0, 1.0, self.nj) * half * CROUCH_JITTER
+        elif family == "pike":
+            q = self.crouch_pose(r.uniform(*PIKE_KNEE), r.uniform(*self.pike_lean),
+                                 r.uniform(*PIKE_ARM))
+            q[self._J["l_elbow_pitch_joint"]] = 0.02     # straight arms take
+            q[self._J["r_elbow_pitch_joint"]] = -0.02    # the load
+            q = q + r.uniform(-1.0, 1.0, self.nj) * half * CROUCH_JITTER
         else:
             # The default pose, jittered by up to `joint_jitter` of each
             # joint's half-range — more the flatter the fall, as a fallen
@@ -475,7 +521,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         d.qvel[:] = 0.0
         yaw = r.uniform(-np.pi, np.pi)
         phi = r.uniform(-np.pi, np.pi)
-        if family == "crouch":
+        if held:
             # Forward (onto knees and hands) or back (sitting on its heels),
             # about the robot's own pitch axis — those are the route's states.
             phi = yaw + np.pi / 2 + (np.pi if r.uniform() < 0.5 else 0.0)
@@ -483,7 +529,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         q_yaw = _quat_axis_angle((0, 0, 1), yaw)
         rq = self._root_qpos
         q_root = _quat_mul(q_tilt, q_yaw)
-        if family == "crouch":
+        if held:
             # Level the pose by its SOLE, not its pelvis. A squat's lean is
             # in the hips, so a pelvis set upright pitches the feet off the
             # floor by the lean and the robot tips back before the episode
@@ -500,7 +546,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         mujoco.mj_forward(m, d)
         d.qpos[rq + 2] += -self._lowest_point() + 0.003
         mujoco.mj_forward(m, d)
-        if family == "crouch":
+        if held:
             self._settle_held(q, CROUCH_SETTLE_S)
         elif tilt >= SETTLE_ABOVE_DEG:
             self._settle_limp(SETTLE_S)

@@ -9,11 +9,17 @@ action stands up from a held squat — snapping the servo targets straight to
 the stance (filter 1.0) and easing them there through the env's action EMA
 (filter 0.1). Noise, domain randomisation and the action delay are ON.
 
-What it said on 2026-12-19 (16 episodes, tilt 0-10 deg):
+What it said on 2026-12-19 (16 episodes, tilt 0-10 deg, arms truly
+forward — after the `crouch_pose` arm-sign fix):
 
-    knee 0.4-0.8   snap: rises 12 stays 12     (these START above the bar)
-    knee 1.0-1.8   snap: rises  5 stays  2     ease 0.1: rises 15 stays 12
+    knee      standing at start   snap rises/stays   eased (0.1) rises/stays
+    0.4-0.8          6                 5 / 2               5 / 2
+    0.8-1.2          4                 1 / 1               1 / 0
+    1.2-1.5          6                 9 / 6               9 / 8
+    1.5-1.8          0                 8 / 5              13 / 13
 
+The deep band is the anchor: nothing there STARTS standing, and the eased
+do-nothing policy stands from 13 of 16.
 `t_rise 0.00` in `score_figurobot_getup.py` is the tell that a "rise" was the
 starting pose being counted: only the deep band is a squat that has to be
 RISEN from, and only the eased controller does it.

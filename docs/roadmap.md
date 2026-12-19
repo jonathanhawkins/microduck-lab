@@ -22565,3 +22565,93 @@ never fire on ANY non-duck body, because `handoff_due` read the duck-only
 `env.behavior.handoff_fn` and fell through to the backflip rotation gate —
 so the flag was accepted, the render completed, and the mp4 showed the
 unhanded behaviour.
+
+## Track 15 — Figurobot FR-R1 gets up: the Asimov lessons on a 1.36 kg body — OPEN (2026-12-19)
+
+**The body.** [Figurobot/figurobot_description](https://github.com/Figurobot/figurobot_description)
+FR-R1: 27 joints, 1.361 kg (MuJoCo reads 1.36075), stands 0.54 m to the
+head. Apache-2.0, so it could be vendored — it is FETCHED anyway, at sha
+`396383b`, because its meshes are Git LFS: `robots/figurobot.py` pins every
+file by the sha256 the LFS pointer publishes, refuses a pointer that arrives
+in place of a mesh BY NAME, and prints the licence. `uv run fetch-robot
+figurobot`. Servos are injected from the README's own per-group kp/kd and
+effort/velocity table with a `dc` speed-torque envelope (stall = effort, zero
+torque at the rated speed). The default stance holds open loop with zero
+action (base 0.306, head 0.543, still at 6 s) — trap 7 again: "legged bodies
+topple" is not a fact about legs. No vendor policy is published, so the
+90-float observation is OURS (`CONTRACT_ID figurobot-fr-r1-90-v0`) and says so.
+
+**Where it stands.** The get-up env (`robots/figurobot_env.py`) carries the
+Asimov lessons (one `is_standing` used by every scorer, contact-based, no
+best-so-far terms, settled spawns, zero-action floor priced) and the run
+records in `runs/fig-*` say what each run found. Rises from a DEEP SQUAT
+(`fig-f1`: 22/24 rises, 20/24 stays). Sits up from the floor from any
+orientation (`fig-floor1`: 11/12 upright sits) but rises **0/24** from flat.
+The route between is the open problem; see "the floor" below.
+
+### What a 1.36 kg body changes — five measured faults, none of them the reward
+
+1. **Exploration noise knocks it over.** Zero-mean Gaussian actions at
+   PPO's std 0.6 (the trainer's cap) take squats that stand 9/16 with no
+   noise down to **0/16**; std 0.1 keeps 8/16. A 32 kg Asimov low-passes
+   50 Hz white noise through its own inertia; this robot does not.
+2. **PPO diverged on every run.** Per-update `approx_kl` read **0.3-58**
+   from the first update (2000 at worst) on every run on this body, against
+   ~0.01 healthy. The trainer's comment says its lr 1e-3 is "matched to the
+   official stack's rsl_rl cfg" — but rsl_rl pairs it with a KL-ADAPTIVE
+   schedule (desired_kl 0.01) and SB3 has none. `train.py --adaptive-kl
+   0.01` (opt-in; other bodies' numbers were measured without it) holds KL
+   at ~0.01. Shrinking the std instead made it WORSE: at std 0.14 every
+   small step of the mean is a large KL and the lr collapsed to 1.5e-5.
+3. **A saturated output was free.** The base env feeds the RAW action back
+   as `last_action` and clips only what it applies; the Figurobot env had no
+   `over_clip_penalty`. `fig-rc1` emitted a deterministic **-328** on its
+   first step and **-124,000** five steps later. The Asimov get-up recorded
+   the same omission; it is now on this task too (`W_OVER_CLIP`, exactly
+   zero inside the clip).
+4. **Zero action SNAPS; a light robot needs it to EASE.** Snapping the servo
+   targets from a deep squat to the stance rises 8/16 and keeps 5/16;
+   easing them through an action EMA (`action_filter` 0.1, tau ~0.2 s)
+   keeps **13/16**, and under std-0.6 exploration noise still rises 10/12
+   where unfiltered it rises 1/12. The filter STATE is what `last_action`
+   reports, so the policy stays Markov — and a robot running it must run
+   the same filter. Recorded as `action_filter` in run.json.
+5. **Two pose-helper bugs that every symmetry test passed.** `crouch_pose`
+   pinned the ankle at its limit for every depth, so shallow squats fell
+   0/48 under zero action — fixed by following the stance's own
+   ankle:knee ratio. And it wrote `-arm` to the left shoulder, so every
+   "arms forward" squat swung its arms BACK into the stop; the mirror test
+   passed because it checked symmetry, not direction.
+   `test_crouch_pose_ARM_means_forward` reads the hands' positions off
+   forward kinematics, A/B'd against the planted sign flip.
+
+### The anchor, and the trap in the scorer
+
+`scripts/probe_figurobot_crouch.py` prices zero action by squat depth. The
+first "anchor" was illusory: `t_rise 0.00s` in every rise meant the squats
+that "rose" had STARTED above the bar. Only the deep band (knee 1.5-1.8) is a
+squat that has to be risen from, and only the eased controller does it
+(13/16). `fig-f1` trained there; `fig-f2` (squats tipped 0-45 deg) was a
+null (2/24 = zero action), and a render said why — **a squat tipped even
+10 deg ends LYING FLAT after its settle** (head 0.047 m), so that rung held
+solved squats plus the whole floor problem and nothing between.
+
+### The floor
+
+`fig-floor1` (all fixes, warm from `fig-f1`, 5.2 M steps) sits up from
+face down, side and back 11/12 and stops there. The sit is a dead end on
+this body, by geometry: dorsiflexion is capped at **0.58 rad**, so even the
+deepest feet-flat squat leaves the pelvis ~6 cm behind the ankle and 0.19 m
+up, and a robot sitting at 0.02 m cannot get its mass over its feet. Tall
+and half kneels tip flat in every variant tried (the knee contact is short
+and round). What DOES hold is a **hands-and-feet pike** (lean past 1.2 rad,
+straight arms; head 0.19-0.23 m on two soles and two hands; the same fold
+with the arms short lands on its head at 0.055 m), and
+**bear (knee 1.8, lean 1.2) -> lean 0.6 -> stance stands 8/8 open loop**
+while easing straight to the stance from the bear stands 0/8. Hand-scripted
+pike -> bear pushes are 0/144: the 0.4 N·m shoulders cannot move a loaded
+arm, and the frames show the robot as a rigid table. So the route is a
+LEAN ladder, priced first: eased zero action stays **11/12 at lean
+0.3-0.6, 3/12 at 0.6-0.9, 0/12 at 0.9-1.2**, and from 1.2 the spawns are on
+hands and feet (`crouch_lean` / `pike_lean`, knobs CROUCH's 6th-7th values
+and PIKE).
