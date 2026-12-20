@@ -232,12 +232,17 @@ def main():
     ap.add_argument("--beta", type=float, default=1.0,
                     help="EMA on the servo targets, as the env's action_filter")
     ap.add_argument("--mode", default="argmin", choices=("argmin", "mppi"))
+    ap.add_argument("--knots", type=int, default=None,
+                    help="plan horizon in 0.15 s knots (default 4 = 0.6 s); "
+                         "the flat route's unfold takes ~1 s")
     ap.add_argument("--real-dr", action="store_true",
                     help="randomise the controlled robot, not the planner's model")
     ap.add_argument("--bank", type=Path, default=None)
     ap.add_argument("--root", type=Path, default=Path(".cache/figurobot_routes"))
     a = ap.parse_args()
     MODE[0] = a.mode
+    if a.knots:
+        globals()["H_KNOTS"] = a.knots   # read at fork by the Pool workers
     if a.bank:
         bank(a.bank, a.specs, a.root)
     else:

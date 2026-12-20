@@ -22854,3 +22854,35 @@ the expert it would have smoothed stands on its ankles. **Next:** does a
 flat-footed floor route exist at all? Sweep the flat-cost MPC over the sits,
 seeds and weights (minutes each) before smoothing or cloning anything.
 
+
+### A FLAT-FOOTED floor route exists (2026-12-20, same day)
+
+The MPC's `apart` term (charge for feet more than 0.10 m apart, weight 3) was
+written to close the old split, and it was steering the flat route into its
+dead end: every stuck run sat in a NARROW head-and-feet pike (feet 0.06-0.09
+m apart, pelvis 0.28, head on the floor), while the one that stood folded
+with the feet **0.44 m** apart, which is what lets the soles sit flat under
+the mass inside the 0.58 rad ankle limit. With `apart` 0
+(`--weights '{"head":6,"base":3,"stand":2,"flat":3,"apart":0}' --mode mppi
+--beta 0.3`), straight from the floor spawns (lying flat), 8 s each:
+
+| | flat stand reached | still standing at 8 s |
+|---|---|---|
+| `apart` 3, seeds 1002-1008 (+1005 earlier) | 1/8 | 1/8 |
+| `apart` 0, seeds 1001-1008 | **6/8** | **4/8** |
+| `apart` 0, randomised plant (`--real-dr`), seeds 1005/1007/1008 | **3/3** | 2/3 |
+
+The route (`runs/_renders/figurobot_flat_floor_route_mpc.mp4`): from lying
+flat, push up into a wide fold on flat soles with the HEAD on the floor as a
+third support, walk the mass over the feet (gap 0.16 -> 0.01 m), unfold with
+the mass kept there (uprightness -0.3 -> +0.92), stand wide (feet ~0.3 m
+apart) with the soles at 0-3 deg. A longer plan (8 knots, 1.2 s) does not
+help the stuck narrow pikes (0/2). Caveats: it is a planner on the true
+state, not a policy; the head takes load on the way up; the stand is wide
+and leans (upright 0.92-0.97).
+
+`flat_bank_v1.npz` is the 10 routes that stood flat, progress 0 = the floor
+spawn, 1 = the first flat stand (915 states). Zero action stands from no
+band of it (0/12 at every band, 0.9-1.0 included); `fig-launch4` 3/12 at
+0.9-1.0 only — that is the anchor the `fig-flat*` reverse curriculum starts
+from.
