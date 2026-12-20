@@ -22945,3 +22945,53 @@ flat soles, a state the policy never finishes from. The next lever is
 probably the route rather than the training: a bank route whose low half
 does not need the head, or a deeper bank built from the 2 randomised-plant
 routes that held.
+
+**The low route, rebuilt without the head (2026-12-20).** The flat route's
+0.25-0.5 band rested on the soles AND the head in 52 % of its states (a
+tripod); in 0.5-0.75, where policies start succeeding, it is 19 %. The
+planner now takes a `headc` weight charging any head-floor contact. At
+`headc` 2 (weights `head 6, base 3, stand 2, flat 3, apart 0`) it reaches a
+flat stand from the floor on **5/8** nominal seeds (2/8 still standing at
+the end) and **1/3** on a randomised plant, touching the floor with the
+head on at most 5 frames of any route. The route is new: lie, slide into a
+wide split on flat soles (feet 0.46-0.58 m apart, all the weight on the
+soles), pitch the trunk upright with the mass held over the line between
+the feet (gap 0.003-0.006 m), push straight up, walk the feet in
+(`runs/_renders/figurobot_nohead_route_mpc.mp4`). That contradicts the old
+`feet_apart` docstring, which called a split a dead end; corrected.
+`flat_bank_v2.npz` is the 6 routes that stood, floor to first stand, 682
+states.
+
+| run (bank v2, 12 eps per band, unassisted, 6 s) | change | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | 0.25-0.5 | 0-0.25 |
+|---|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 | 0 |
+| `fig-flat7` | (trained on v1) | 4 | 3 | 0 | 0 | 0 |
+| `fig-nh1` | band 0.6-1.0, 3 M | 3 | 5 | **3** | 1 rose, 0 stayed | 0 |
+| `fig-nh2` | band 0.3-1.0, 3 M | 4 | 5 | 3 | 0 | 0 |
+| `fig-nh3` | + `ATTITUDE` 1.0 fixed, band 0-1 | 1 rose, 0 stayed | 0 | 0 | 0 | 0 |
+| `fig-nh4` | `ATTITUDE` drawn 0-1, 10 s episodes | 3 | 1 | 2 | 0 | 0 |
+
+`fig-nh1` was the first trained policy to rise from below 0.75 on any flat
+route. Below 0.5 nothing moved. A trace says why, and it is not the economy:
+the policy falls back into the route's OWN frog (pelvis 0.06 m, mass over
+the feet, upright about 0), which is the stage before the split sit, and
+never makes the next move: trunk upright, mass held over a line between two
+feet half a metre apart, whose fore-aft depth is about one sole. With DR,
+noise and delay all OFF it is still 0/12, so the skill is missing, not
+robustness. `LIFT_GATE` (scale `tuck` and `flat` by pelvis height) was built
+for the frog on the v1 bank; `fig-flat10` was stopped at about 2 M of 4 M to
+give the CPU to this route, and is unscored.
+
+The `ATTITUDE` scaffold copies the Asimov's attitude PD, not its lift
+assist. Priced under zero action from 0.25-0.5 it does what it should: at
+1.0 it holds the sit upright (peak +0.95, 0/12 tipped over) and stands
+nobody up by itself (0/12). Trained at a FIXED 1.0 (`fig-nh3`) the policy
+leaned on it: assisted it rose 6/12 from 0.5-0.75, and unassisted it lost
+the top band. Drawn per episode in 0-1 (`fig-nh4`) the top band partly came
+back, but nothing below 0.5 rose, assisted (0.5 or 1.0) or not. A 10 s
+horizon (`EPISODE` knob, `score_figurobot_getup.py --episode-s`) changed no
+band, so time was not what cut the low half off.
+
+So: the planner's head-free route exists and is learnable from its upper
+half. Its lower half, the frog-to-sit balance over a one-sole-deep line, is
+still done only by the planner.
