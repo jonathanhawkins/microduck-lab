@@ -22995,3 +22995,14 @@ band, so time was not what cut the low half off.
 So: the planner's head-free route exists and is learnable from its upper
 half. Its lower half, the frog-to-sit balance over a one-sole-deep line, is
 still done only by the planner.
+
+`fig-nh5` asked the narrowest version: can it learn the low half at all
+WITH the help? Trained only on band 0-0.5, scaffold fixed at 1.0, 10 s
+episodes, 4 M steps from `fig-nh4`, and scored WITH the scaffold on: 1/12
+from 0.25-0.5 and 0/12 from 0-0.25. The scaffold does not make the low
+half learnable at this budget, so the attitude PD is not the lever here.
+What remains untried: many more samples (the official GPU stack runs
+thousands of envs, and this box runs 16), a planner route that avoids the
+one-sole-deep balance, for example a staggered stance with one foot ahead,
+which gives the mass a fore-aft support it can sit over, and a policy that
+sees a short history (the Asimov's get-up needed 5 frames).
