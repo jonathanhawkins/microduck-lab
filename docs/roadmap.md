@@ -22886,3 +22886,19 @@ spawn, 1 = the first flat stand (915 states). Zero action stands from no
 band of it (0/12 at every band, 0.9-1.0 included); `fig-launch4` 3/12 at
 0.9-1.0 only — that is the anchor the `fig-flat*` reverse curriculum starts
 from.
+
+**The smoother expert, measured (2026-12-20).** In the deployment env (DR,
+noise, delay, filter 0.3), from progress 0-0.5 of `flat_bank_v1`, 8 eps x 5 s:
+
+| expert | label jitter (RMS per step, p90) | reached a flat stand | standing at 5 s |
+|---|---|---|---|
+| flat MPPI, 40 plans, sigma 0.35 | 0.033, 0.058 | 4/8 | 3/8 |
+| + plan-change cost 20, 80 plans, sigma 0.25 | 0.029, 0.048 | 3/8 | 3/8 |
+
+Smoothing bought 12 % (18 % at p90) for twice the compute. DAgger off the
+smoothed flat expert (`fig-flatdag1`, 4 iters, 6000 labels, BC mse 0.011,
+from `fig-flat1`) stands from NO band of the route (0/12 everywhere) and
+loses `fig-flat1`'s 4/12 at the top. That is the third DAgger null, and the
+first with an expert that is both smooth and aimed at the right stand — so
+label jitter was never the blocker. The student cannot reproduce from its
+90-float observation what a planner does from the true state.

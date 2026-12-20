@@ -38,6 +38,12 @@ spawns from progress 0-0.45) it scores 3/24, the same as zero action and
 `fig-v4b`. A smooth expert did not make the launch clonable: the student
 cannot reproduce what a planner does from the TRUE state.
 
+THIRD NULL (2026-12-20, `fig-flatdag1`): the expert both SMOOTH and aimed
+at the FLAT-FOOTED stand (`--weights '{"head":6,"base":3,"stand":2,"flat":3,
+"apart":0}' --smooth '{"ns":80,"sig":0.25,"plan_cost":20}'`, label jitter
+0.029/step). 6000 labels, BC mse 0.011 — and the student stands from no band
+of `flat_bank_v1`, losing its init's 4/12 at the top. Jitter was not it.
+
 Labels are taken only while NOT standing: the controller's own balance is a
 flail, and the hold is the student's (PPO's) to keep. The output is a run
 directory `train.py --init-from` takes, with the student's normaliser.
@@ -87,7 +93,15 @@ def main():
     ap.add_argument("--launch-z", type=float, default=0.15,
                     help="the expert labels only below this pelvis height; "
                          "above it the label is the ORIGINAL student's own action")
+    ap.add_argument("--weights", default='{"head": 6, "base": 3, "stand": 2}',
+                    help="the expert's cost weights (JSON). The FLAT route needs "
+                         '\'{"head":6,"base":3,"stand":2,"flat":3,"apart":0}\'')
+    ap.add_argument("--smooth", default="{}",
+                    help="mpc_figurobot_route.SMOOTH overrides plus ns/sig (JSON)")
     a = ap.parse_args()
+    sm = json.loads(a.smooth)
+    M.NS, M.SIG = int(sm.pop("ns", M.NS)), float(sm.pop("sig", M.SIG))
+    M.SMOOTH.update(sm)
 
     from stable_baselines3 import PPO
     from microduck_local.robots.figurobot_env import FigurobotGetupEnv
@@ -118,7 +132,7 @@ def main():
     rng = np.random.default_rng(a.seed)
     X, Y, log = [], [], []
     a.out.mkdir(parents=True, exist_ok=True)
-    with Pool(4, initializer=M._init, initargs=({"head": 6, "base": 3, "stand": 2}, beta)) as pool:
+    with Pool(4, initializer=M._init, initargs=(json.loads(a.weights), beta)) as pool:
         for it in range(a.iters):
             p_exp = [1.0, 0.7, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0][min(it, 7)]
             stood = labels = 0
