@@ -107,6 +107,9 @@ def main(argv=None) -> int:
                          "action_filter, else 1.0 = off). A policy trained "
                          "behind the filter must be scored behind it")
     ap.add_argument("--seed", type=int, default=1000)
+    ap.add_argument("--episode-s", type=float, default=None,
+                    help="episode horizon, s (default: the env's 6 s). Printed, "
+                         "because a stand scored at 10 s is not one scored at 6")
     ap.add_argument("--no-floor", action="store_true")
     ap.add_argument("--per-episode", action="store_true")
     a = ap.parse_args(argv)
@@ -119,6 +122,9 @@ def main(argv=None) -> int:
             kw["crouch_knee"] = (v[3], v[4])
         if len(v) == 7:
             kw["crouch_lean"] = (v[5], v[6])
+    if a.episode_s:
+        kw["max_episode_s"] = a.episode_s
+    print(f"horizon {a.episode_s or 6.0:.1f} s")
     print(f"tilt {tilt[0]:.0f}-{tilt[1]:.0f} deg, {a.episodes} paired episodes, "
           f"noise + DR + delay on, dc envelope{', crouch ' + a.crouch if a.crouch else ''}")
     def _filter_of(run):

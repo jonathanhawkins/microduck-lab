@@ -156,7 +156,7 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
               "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH",
               "MICRODUCK_FIGUROBOT_FLAT", "MICRODUCK_FIGUROBOT_LIFT_GATE",
-              "MICRODUCK_FIGUROBOT_ATTITUDE")
+              "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -212,6 +212,12 @@ def knobs_from_environ(environ=None) -> dict:
         out["flat"] = float(env[KNOB_PREFIX + "FLAT"])
     if env.get(KNOB_PREFIX + "LIFT_GATE"):
         out["lift_gate"] = env[KNOB_PREFIX + "LIFT_GATE"].strip().lower() in ("1", "true", "yes", "on")
+    if env.get(KNOB_PREFIX + "EPISODE"):
+        # seconds. Why: the head-free flat route takes 3.1-6.8 s from its
+        # floor state to the first flat stand, and a STAY must then hold to
+        # the buzzer, so a 6 s episode cuts the slower routes off even when
+        # they are executed perfectly.
+        out["max_episode_s"] = float(env[KNOB_PREFIX + "EPISODE"])
     if env.get(KNOB_PREFIX + "ATTITUDE"):
         out["attitude"] = float(env[KNOB_PREFIX + "ATTITUDE"])
     if env.get(KNOB_PREFIX + "NARROW"):
