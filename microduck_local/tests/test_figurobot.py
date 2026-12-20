@@ -515,3 +515,23 @@ def test_the_action_filter_makes_doing_nothing_a_RISE_from_a_deep_squat():
 
     assert stays(0.1) >= 3
     assert stays(1.0) <= 1
+
+
+def test_lift_gate_is_OFF_by_default_and_scales_tuck_and_flat_by_PELVIS_HEIGHT():
+    """`fig-flat9` parked in a floor frog (pelvis 0.05 m, soles flat, gap 0)
+    that maxed `tuck` and `flat`. Gated, those potentials are worth pelvis
+    height over the stance's, so the frog banks almost nothing."""
+    from microduck_local.robots.figurobot_env import BASE_STAND_Z, FigurobotGetupEnv
+    off = FigurobotGetupEnv(seed=0)
+    off.reset(seed=0)
+    assert off.lift_gate is False and off._lift() == 1.0
+    on = FigurobotGetupEnv(seed=0, lift_gate=True)
+    on.reset(seed=0)
+    z = float(on.data.xpos[on.trunk_body_id][2])
+    want = min(max(z / BASE_STAND_Z, 0.0), 1.0)
+    assert on._lift() == pytest.approx(want)
+    on.lift_gate = False
+    raw_t, raw_f = on._phi_tuck(), on._phi_flat()
+    on.lift_gate = True
+    assert on._phi_tuck() == pytest.approx(raw_t * want)
+    assert on._phi_flat() == pytest.approx(raw_f * want)

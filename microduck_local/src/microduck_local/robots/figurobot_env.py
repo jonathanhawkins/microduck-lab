@@ -209,6 +209,8 @@ def knobs_from_environ(environ=None) -> dict:
         out["launch"] = (int(v[0]), *(float(x) for x in v[1:]))
     if env.get(KNOB_PREFIX + "FLAT"):
         out["flat"] = float(env[KNOB_PREFIX + "FLAT"])
+    if env.get(KNOB_PREFIX + "LIFT_GATE"):
+        out["lift_gate"] = env[KNOB_PREFIX + "LIFT_GATE"].strip().lower() in ("1", "true", "yes", "on")
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -432,7 +434,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
-                 launch: tuple | None = None, flat: float = 0.0, **kwargs):
+                 launch: tuple | None = None, flat: float = 0.0,
+                 lift_gate: bool = False, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -528,6 +531,15 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: in three that stood kept them under 10 deg. Nothing charged the
         #: roll until the stand failed to count.
         self.flat = float(flat)
+        #: Scale `_phi_tuck` and `_phi_flat` by pelvis height over the
+        #: stance's (0 on the floor, 1 standing). Why: `fig-flat9`, from the
+        #: flat route's 0.3-0.5 band (face down on a wide fold, upright
+        #: about -0.5), sat back and rolled into a FROG every time: pelvis
+        #: 0.05 m, feet 0.53 m apart, soles flat, mass-to-feet gap 0.00.
+        #: That pose maxes both potentials and also gains uprightness, so the
+        #: economy ranked lying in it above the route's own states. Mass over
+        #: flat feet is only worth something with the pelvis up.
+        self.lift_gate = bool(lift_gate)
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -845,10 +857,19 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
 
     def _phi_flat(self) -> float:
         """1 with both soles level, 0 with both at 90 deg or worse."""
-        return float(np.clip(1.0 - np.mean(self.foot_tilt_deg()) / 90.0, 0.0, 1.0))
+        return float(np.clip(1.0 - np.mean(self.foot_tilt_deg()) / 90.0, 0.0, 1.0)
+                     * self._lift())
 
     def _phi_tuck(self) -> float:
-        return float(np.clip(1.0 - self.tuck_gap() / TUCK_GAP_M, 0.0, 1.0))
+        return float(np.clip(1.0 - self.tuck_gap() / TUCK_GAP_M, 0.0, 1.0)
+                     * self._lift())
+
+    def _lift(self) -> float:
+        """1, or with `lift_gate` the pelvis height over the stance's."""
+        if not self.lift_gate:
+            return 1.0
+        z = float(self.data.xpos[self.trunk_body_id][2])
+        return float(np.clip(z / BASE_STAND_Z, 0.0, 1.0))
 
     def _compute_reward(self):
         rep = self.standing_report()
