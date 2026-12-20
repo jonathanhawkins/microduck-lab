@@ -80,7 +80,20 @@ def pick(cands, costs, nominal=None):
 #: summed). 0 = the original cost, under which every route here "stood" on
 #: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
 _W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0,
-          headc=0.0)
+          headc=0.0, home=0.0)
+
+
+def off_home(e) -> float:
+    """Mean |q - default| over the LEG joints, rad. `home` charges it: the
+    deliverable ends in the robot's own idle stand (feet 0.07 m apart), and
+    every head-free route that stood ended 0.20-0.36 m wide with the legs
+    18-36 deg off it. Zero action cannot finish the job: from those stances
+    it reaches the default pose and topples sideways at every filter tried."""
+    if not hasattr(e, "_leg_ix"):
+        e._leg_ix = np.array([i for i, n in enumerate(e._J)
+                              if any(k in n for k in ("hip", "knee", "ankle"))])
+    q = e.data.qpos[e.joint_qpos_adr]
+    return float(np.mean(np.abs(q - e.default_pose)[e._leg_ix]))
 
 
 def head_touch(e) -> bool:
@@ -129,6 +142,7 @@ def cost(e) -> tuple[float, bool]:
          + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30
          + _W["flat"] * sum(e.foot_tilt_deg()) / 90.0
          + (_W["headc"] * head_touch(e) if _W["headc"] else 0.0)
+         + _W["home"] * off_home(e)
          - _W["stand"] * r["standing"])
     return c, bool(r["standing"])
 
@@ -207,12 +221,12 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
                             cost=c, standing=st, base=r["base_z"], head=r["head_z"],
                             up=r["upright"], load=real.sole_load(),
                             apart=real.feet_apart(), gap=real.tuck_gap(),
-                            headc=head_touch(real)))
+                            headc=head_touch(real), home=off_home(real)))
             if step % 10 == 0:
                 print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
                       f"head {r['head_z']:.2f} up {r['upright']:+.2f} "
                       f"load {real.sole_load():.2f} apart {real.feet_apart():.2f} "
-                      f"tilt {max(real.foot_tilt_deg()):.0f} "
+                      f"tilt {max(real.foot_tilt_deg()):.0f} home {np.degrees(off_home(real)):.0f}d "
                       f"stand {st} ({time.time() - t0:.0f}s)", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     json.dump(log, open(out, "w"))

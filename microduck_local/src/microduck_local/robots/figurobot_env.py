@@ -156,7 +156,8 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
               "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH",
               "MICRODUCK_FIGUROBOT_FLAT", "MICRODUCK_FIGUROBOT_LIFT_GATE",
-              "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE")
+              "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE",
+              "MICRODUCK_FIGUROBOT_HOME")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -218,6 +219,8 @@ def knobs_from_environ(environ=None) -> dict:
         # the buzzer, so a 6 s episode cuts the slower routes off even when
         # they are executed perfectly.
         out["max_episode_s"] = float(env[KNOB_PREFIX + "EPISODE"])
+    if env.get(KNOB_PREFIX + "HOME"):
+        out["home"] = float(env[KNOB_PREFIX + "HOME"])
     if env.get(KNOB_PREFIX + "ATTITUDE"):
         v = [float(x) for x in env[KNOB_PREFIX + "ATTITUDE"].split(",")]
         out["attitude"] = v[0] if len(v) == 1 else (v[0], v[1])
@@ -350,9 +353,14 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         other, soles = self.floor_contacts()
         tilt = max(self.foot_tilt_deg())
         standing = is_standing(base_z, head_z, up, other, soles, tilt)
+        feet, leg_off = self.feet_apart(), self.leg_off_deg()
+        # `idle` sits BESIDE `standing`, not inside it, so every number
+        # published against `standing` keeps its meaning.
         return {"standing": bool(standing), "base_z": base_z, "head_z": head_z,
                 "upright": up, "other_contacts": other, "sole_contacts": soles,
-                "foot_tilt": tilt}
+                "foot_tilt": tilt, "feet_apart": feet, "leg_off_deg": leg_off,
+                "idle": bool(standing and feet <= IDLE_FEET_M
+                             and leg_off <= IDLE_LEG_DEG)}
 
 
 def is_standing(base_z: float, head_z: float, upright: float,
@@ -445,7 +453,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
                  launch: tuple | None = None, flat: float = 0.0,
-                 lift_gate: bool = False, attitude: float | tuple = 0.0, **kwargs):
+                 lift_gate: bool = False, attitude: float | tuple = 0.0,
+                 home: float = 0.0, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -550,6 +559,14 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: economy ranked lying in it above the route's own states. Mass over
         #: flat feet is only worth something with the pelvis up.
         self.lift_gate = bool(lift_gate)
+        #: Weight of the SIGNED rest-pose potential (0 = off): leg closeness
+        #: to the default pose times pelvis height over the stance's
+        #: (`_phi_home`). Why: Jonathan wants the get-up to END in the idle
+        #: stand, and every flat stand so far ends 0.20-0.36 m wide with the
+        #: legs 18-36 deg off it. `W_HOME`'s kernel reads exp(-5) = 0.007
+        #: there, flat where the policy starts. Height-gated so it is worth
+        #: nothing on the floor and cannot price the split the rise needs.
+        self.home = float(home)
         #: A SCAFFOLD, to be faded to 0 over a chain (0 = off, the default).
         #: A PD torque on the trunk that turns its up-axis toward vertical,
         #: peak `attitude * weight * ATTITUDE_ARM_M` N.m, fading to zero as
@@ -801,6 +818,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._phi_l = self.sole_load()
         self._phi_n = self._phi_narrow()
         self._phi_f = self._phi_flat()
+        self._phi_o = self._phi_home()
         self._dwell = 0
         self._launch_open = (self.launch is not None
                              and not self._on_feet(rep, self.launch[1]))
@@ -895,6 +913,19 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         return float(np.clip(1.0 - np.mean(self.foot_tilt_deg()) / 90.0, 0.0, 1.0)
                      * self._lift())
 
+    def leg_off_deg(self) -> float:
+        """Mean |q - default| over the LEG joints, degrees."""
+        if not hasattr(self, "_leg_ix"):
+            self._leg_ix = np.array([i for i, n in enumerate(self._J)
+                                     if any(k in n for k in ("hip", "knee", "ankle"))])
+        q = self.data.qpos[self.joint_qpos_adr]
+        return float(np.degrees(np.mean(np.abs(q - self.default_pose)[self._leg_ix])))
+
+    def _phi_home(self) -> float:
+        z = float(self.data.xpos[self.trunk_body_id][2])
+        return float(np.clip(1.0 - self.leg_off_deg() / HOME_SPAN_DEG, 0.0, 1.0)
+                     * np.clip(z / BASE_STAND_Z, 0.0, 1.0))
+
     def _phi_tuck(self) -> float:
         return float(np.clip(1.0 - self.tuck_gap() / TUCK_GAP_M, 0.0, 1.0)
                      * self._lift())
@@ -936,6 +967,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         phi_f = self._phi_flat()
         terms["flat"] = self.flat * (phi_f - self._phi_f)
         self._phi_f = phi_f
+        phi_o = self._phi_home()
+        terms["home_pose"] = self.home * (phi_o - self._phi_o)
+        self._phi_o = phi_o
         phi_n = self._phi_narrow()
         terms["narrow"] = self.narrow * (phi_n - self._phi_n)
         self._phi_n = phi_n
@@ -988,6 +1022,17 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             info["getup"] = score_trace(self.trace)
         return obs, reward, terminated, truncated, info
 
+
+#: `idle` (in `standing_report`): the get-up has ENDED in the robot's own rest
+#: stance — standing, feet no wider than this (0.07 in the stance), and the
+#: leg joints within this many degrees of the default pose on average.
+#: Jonathan's spec (2026-12-20): "back into its default rest stand position,
+#: not all with its legs spread out". Zero action from a 0.16-0.20 m planner
+#: stand reaches feet 0.07-0.08 m and 0.8-0.9 deg off, so this is attainable.
+IDLE_FEET_M = 0.10
+IDLE_LEG_DEG = 5.0
+#: `_phi_home` is 1 at the default pose and 0 this far off it (mean over legs).
+HOME_SPAN_DEG = 60.0
 
 #: `attitude`: the lever the scaffold's peak torque is quoted against, and
 #: its rate damping in seconds.

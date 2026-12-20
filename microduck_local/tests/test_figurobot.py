@@ -558,3 +558,39 @@ def test_attitude_scaffold_is_OFF_by_default_and_RIGHTS_the_trunk_when_on():
     assert float(np.dot(tau, np.cross(u, [0.0, 0.0, 1.0]))) > 0.0
     k = on.attitude * on._weight * 0.15
     assert np.linalg.norm(tau) <= k + 1e-9
+
+
+def test_IDLE_is_the_default_stance_and_a_wide_stand_is_not_idle():
+    """Jonathan's spec: the get-up ends in the robot's own rest stand, not a
+    straddle. `idle` sits BESIDE `standing`; a wide flat stand passes
+    `standing` and fails `idle`."""
+    import mujoco
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+    e = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, crouch_prob=0.0)
+    e.reset(seed=0, options={"tilt_deg": 0.0})   # upright in the default stance
+    d = e.data
+    for _ in range(60):
+        e.step(np.zeros(e.nj, np.float32))
+    rep = e.standing_report()
+    assert rep["standing"] and rep["idle"], rep
+    assert rep["feet_apart"] < 0.10 and rep["leg_off_deg"] < 5.0
+    # the same robot with the hips rolled out 45 deg each is not at rest
+    j = list(e._J)
+    for n, sgn in (("l_hip_roll_joint", 1.0), ("r_hip_roll_joint", -1.0)):
+        d.qpos[e.joint_qpos_adr[j.index(n)]] += sgn * np.radians(45)
+    mujoco.mj_forward(e.model, d)
+    assert e.standing_report()["leg_off_deg"] > 5.0
+    assert not e.standing_report()["idle"]
+
+
+def test_home_pose_is_OFF_by_default_SIGNED_and_worth_NOTHING_on_the_floor():
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+    off = FigurobotGetupEnv(seed=0)
+    off.reset(seed=0)
+    assert off.home == 0.0
+    _r, terms = off._compute_reward()
+    assert terms["home_pose"] == 0.0
+    on = FigurobotGetupEnv(seed=0, home=100.0, tilt_range=(80.0, 180.0))
+    on.reset(seed=0)
+    # lying down the gate is ~0, so the potential is ~0 whatever the legs do
+    assert on._phi_home() < 0.25
