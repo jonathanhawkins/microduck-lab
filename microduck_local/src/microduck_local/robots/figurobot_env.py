@@ -219,7 +219,8 @@ def knobs_from_environ(environ=None) -> dict:
         # they are executed perfectly.
         out["max_episode_s"] = float(env[KNOB_PREFIX + "EPISODE"])
     if env.get(KNOB_PREFIX + "ATTITUDE"):
-        out["attitude"] = float(env[KNOB_PREFIX + "ATTITUDE"])
+        v = [float(x) for x in env[KNOB_PREFIX + "ATTITUDE"].split(",")]
+        out["attitude"] = v[0] if len(v) == 1 else (v[0], v[1])
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -444,7 +445,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
                  launch: tuple | None = None, flat: float = 0.0,
-                 lift_gate: bool = False, attitude: float = 0.0, **kwargs):
+                 lift_gate: bool = False, attitude: float | tuple = 0.0, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -560,7 +561,13 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: reaches has no learned value, so this makes the rollouts reach it.
         #: The Asimov's lift assist tipped its trunk over the forearms; its
         #: ATTITUDE PD was the right kind of help, and this copies that.
-        self.attitude = float(attitude)
+        #: A (lo, hi) pair draws the strength per episode, so some episodes
+        #: train with no help at all: `fig-nh3`, trained at a fixed 1.0,
+        #: learned to LEAN on it and lost its unassisted top band (4/12 -> 0).
+        self._attitude_range = (tuple(float(x) for x in attitude)
+                                if isinstance(attitude, (tuple, list)) else None)
+        self.attitude = (self._attitude_range[1] if self._attitude_range
+                         else float(attitude))
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -782,6 +789,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
         self.data.xfrc_applied[:] = 0.0    # MuJoCo never clears it itself
+        if self._attitude_range is not None:
+            self.attitude = float(self.np_random.uniform(*self._attitude_range))
         opts = options or {}
         self.spawn_tilt = self.spawn(opts.get("tilt_deg"), opts.get("family"))
         self._refresh_derived()
