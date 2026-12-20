@@ -79,7 +79,22 @@ def pick(cands, costs, nominal=None):
 #: `flat`: charge for the soles' tilt from level (degrees / 90, both feet
 #: summed). 0 = the original cost, under which every route here "stood" on
 #: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
-_W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0)
+_W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0,
+          headc=0.0)
+
+
+def head_touch(e) -> bool:
+    """True if either head geom touches the floor. `headc` charges it: the
+    flat route's low half (progress 0.25-0.5) rested on the soles AND the
+    head in 52 % of its states, a tripod no trained policy finished from."""
+    m, d, fl = e.model, e.data, e._floor_geom
+    if not hasattr(e, "_head_geoms"):
+        e._head_geoms = {g for g in range(m.ngeom) if m.geom(g).name.startswith("head_")}
+    for c in d.contact[:d.ncon]:
+        g = c.geom2 if c.geom1 == fl else c.geom1 if c.geom2 == fl else -1
+        if g in e._head_geoms:
+            return True
+    return False
 _env = None
 _nsub = 4
 
@@ -113,6 +128,7 @@ def cost(e) -> tuple[float, bool]:
          + _W["apart"] * max(e.feet_apart() - 0.10, 0)
          + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30
          + _W["flat"] * sum(e.foot_tilt_deg()) / 90.0
+         + (_W["headc"] * head_touch(e) if _W["headc"] else 0.0)
          - _W["stand"] * r["standing"])
     return c, bool(r["standing"])
 
@@ -190,7 +206,8 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
             log.append(dict(tilt=max(real.foot_tilt_deg()), filt=real._mpc_filt.tolist(), t=round(d.time, 2), qpos=d.qpos.tolist(), qvel=d.qvel.tolist(),
                             cost=c, standing=st, base=r["base_z"], head=r["head_z"],
                             up=r["upright"], load=real.sole_load(),
-                            apart=real.feet_apart(), gap=real.tuck_gap()))
+                            apart=real.feet_apart(), gap=real.tuck_gap(),
+                            headc=head_touch(real)))
             if step % 10 == 0:
                 print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
                       f"head {r['head_z']:.2f} up {r['upright']:+.2f} "

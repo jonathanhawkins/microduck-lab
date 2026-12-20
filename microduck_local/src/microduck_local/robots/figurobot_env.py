@@ -846,8 +846,12 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         """Horizontal distance between the two ankles, m (0.07 in the
         stance). `fig-tuck1` reaches a MIDDLE SPLIT from the floor — soles
         0.556 m apart, pelvis 2.5 cm up, 92-94 % of the weight on the soles —
-        which satisfies `tuck_gap` and `sole_load` both and cannot rise: legs
-        ~0.28 m long cannot lift a pelvis between feet that far apart."""
+        which satisfies `tuck_gap` and `sole_load` both, and that policy did
+        not rise from it. The split itself is NOT a dead end (corrected
+        2026-12-20): the sampling planner, charged for head contact
+        (`mpc_figurobot_route.py` `headc`), rolls into a split with the soles
+        0.49 m apart and rises out of it to a flat-footed stand, then walks
+        the feet in (`nohead2_floor1001`)."""
         a, b = (self.data.xpos[i][:2] for i in self._foot_ids)
         return float(np.linalg.norm(a - b))
 
