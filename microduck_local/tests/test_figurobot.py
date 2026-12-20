@@ -173,6 +173,25 @@ def test_each_standing_clause_can_fail_the_stand_ALONE(clause):
 
 
 @needs_model
+def test_flat_is_OFF_by_default_and_SIGNED_when_on():
+    from microduck_local.robots import figurobot_env as E
+    off = E.FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    off.reset(seed=1)
+    _, t = off._compute_reward()
+    assert t["flat"] == 0.0
+    on = E.FigurobotGetupEnv(seed=0, flat=60.0, domain_rand=False, obs_noise=False)
+    on.reset(seed=1)
+    phi0 = on._phi_flat()
+    on.foot_tilt_deg = lambda: (0.0, 0.0)
+    _, t = on._compute_reward()
+    assert t["flat"] == pytest.approx(60.0 * (1.0 - phi0))
+    on.foot_tilt_deg = lambda: (45.0, 45.0)
+    _, t = on._compute_reward()
+    assert t["flat"] == pytest.approx(-30.0)        # rolling the soles is charged
+    assert E.knobs_from_environ({"MICRODUCK_FIGUROBOT_FLAT": "60"})["flat"] == 60.0
+
+
+@needs_model
 def test_a_stand_on_the_EDGE_of_a_foot_is_not_flat():
     """The default stance reads ~0 deg; rolling one ankle to its stop puts
     that sole on its edge, and the tilt says so."""

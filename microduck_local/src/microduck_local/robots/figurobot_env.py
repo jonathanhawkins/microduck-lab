@@ -154,7 +154,8 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_FILTER", "MICRODUCK_FIGUROBOT_PIKE",
               "MICRODUCK_FIGUROBOT_TUCK", "MICRODUCK_FIGUROBOT_LOAD",
               "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
-              "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH")
+              "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH",
+              "MICRODUCK_FIGUROBOT_FLAT")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -206,6 +207,8 @@ def knobs_from_environ(environ=None) -> dict:
         if len(v) < 3:
             raise ValueError("MICRODUCK_FIGUROBOT_LAUNCH is steps,base_z,bonus[,lower_z...]")
         out["launch"] = (int(v[0]), *(float(x) for x in v[1:]))
+    if env.get(KNOB_PREFIX + "FLAT"):
+        out["flat"] = float(env[KNOB_PREFIX + "FLAT"])
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -429,7 +432,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
-                 launch: tuple | None = None, **kwargs):
+                 launch: tuple | None = None, flat: float = 0.0, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -518,6 +521,13 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             raise ValueError("launch rungs must lie below base_z")
         self._launch_open = False
         self._launch_rungs: list[float] = []
+        #: Weight of the SIGNED flat-soles potential (0 = off). See
+        #: `_phi_flat`. Why: `fig-flat2`, warm from the edge-stand lineage,
+        #: rolls its soles 24 -> 44 -> 58 deg as it rises from the flat
+        #: route's 0.75-0.9 band, slides off them and sits; the one episode
+        #: in three that stood kept them under 10 deg. Nothing charged the
+        #: roll until the stand failed to count.
+        self.flat = float(flat)
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -747,6 +757,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._phi_t = self._phi_tuck()
         self._phi_l = self.sole_load()
         self._phi_n = self._phi_narrow()
+        self._phi_f = self._phi_flat()
         self._dwell = 0
         self._launch_open = (self.launch is not None
                              and not self._on_feet(rep, self.launch[1]))
@@ -832,6 +843,10 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         return float(np.clip(1.0 - (self.feet_apart() - NARROW_FEET_M)
                              / NARROW_SPAN_M, 0.0, 1.0))
 
+    def _phi_flat(self) -> float:
+        """1 with both soles level, 0 with both at 90 deg or worse."""
+        return float(np.clip(1.0 - np.mean(self.foot_tilt_deg()) / 90.0, 0.0, 1.0))
+
     def _phi_tuck(self) -> float:
         return float(np.clip(1.0 - self.tuck_gap() / TUCK_GAP_M, 0.0, 1.0))
 
@@ -862,6 +877,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             terms["launch"] += self.launch[2]
             self._launch_open = False
             self._launch_rungs = []
+        phi_f = self._phi_flat()
+        terms["flat"] = self.flat * (phi_f - self._phi_f)
+        self._phi_f = phi_f
         phi_n = self._phi_narrow()
         terms["narrow"] = self.narrow * (phi_n - self._phi_n)
         self._phi_n = phi_n
