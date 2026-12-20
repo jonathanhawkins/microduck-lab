@@ -22917,6 +22917,7 @@ label jitter was never the blocker. The student cannot reproduce from its
 | `fig-flat6` | + `TRACK` 2 (follow the route it spawned from) | 8 | **5** | **2** | 0 |
 | `fig-flat7` | `TRACK` 4, band 0.35-1.0 | 7 | **6** | 2 | 0 |
 | `fig-flat8` | `TRACK` 15 | 7 | 6 | 2 | 0 |
+| `fig-flat9` | from `fig-flat7`, band 0.35-0.75 only, 4 M | 7 | 6 | 2 | 0 |
 
 Traces said why the middle stuck: from 0.6-0.75 the policy (warm from the
 edge-route lineage) rolls its soles as it rises (24 -> 58 deg), or lifts its
@@ -22934,3 +22935,13 @@ held from 0.64 s to 6 s. So a trained policy now finishes the last half of
 the planner's route on flat feet. The first half, from lying down to a wide
 fold on flat soles with the head as a support, has not been learned by
 anything except the planner.
+
+`fig-flat9` spent 4 M steps ONLY on the band where it fails (0.35-0.75).
+It scored 7 / 6 / 2 / 0 / 0, identical to `fig-flat7` band for band, and
+0/12 below 0.5 (zero action is also 0/12). So putting more samples there did
+not help. That rules out "it has not seen enough of the hard part". Below
+0.5 every route spawn is the planner using the HEAD as a third support on
+flat soles, a state the policy never finishes from. The next lever is
+probably the route rather than the training: a bank route whose low half
+does not need the head, or a deeper bank built from the 2 randomised-plant
+routes that held.
