@@ -22915,9 +22915,22 @@ label jitter was never the blocker. The student cannot reproduce from its
 | `fig-flat4` | + `TUCK` 100 | 8 | 3 | 0 | 0 |
 | `fig-flat5` | `FLAT` 150, band 0.7-1.0 | 10 | 3 | 0 | 0 |
 | `fig-flat6` | + `TRACK` 2 (follow the route it spawned from) | 8 | **5** | **2** | 0 |
+| `fig-flat7` | `TRACK` 4, band 0.35-1.0 | 7 | **6** | 2 | 0 |
+| `fig-flat8` | `TRACK` 15 | 7 | 6 | 2 | 0 |
 
 Traces said why the middle stuck: from 0.6-0.75 the policy (warm from the
 edge-route lineage) rolls its soles as it rises (24 -> 58 deg), or lifts its
 trunk faster than it moves its mass and sits back (gap 0.03 -> 0.23 m). The
 signed flat-soles term fixed the top; following the planner's realised
 unfold is the first lever to move a band below 0.75.
+
+`fig-flat8` is a null: at `TRACK` 15 the track term earned the same 55-58
+an episode as at 4, so the weight was not what limited it. From the FLOOR
+(`score_figurobot_getup.py --filter 0.3`, 24 eps, DR + noise + delay)
+`fig-flat7` stands flat **0/24**, the same as zero action. Rendered from band
+0.5-0.75 (`runs/_renders/figurobot_flat7_midroute.mp4`), it is a real
+flat-footed stand: soles about 1 deg off level, base 0.30 m, head 0.54 m,
+held from 0.64 s to 6 s. So a trained policy now finishes the last half of
+the planner's route on flat feet. The first half, from lying down to a wide
+fold on flat soles with the head as a support, has not been learned by
+anything except the planner.
