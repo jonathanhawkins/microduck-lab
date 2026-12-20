@@ -69,6 +69,16 @@ BASE_STAND_Z = 0.3055
 STAND_BASE_FRAC = 0.80
 STAND_HEAD_FRAC = 0.85
 STAND_UPRIGHT = 0.90
+#: ...and BOTH soles within this many degrees of level. Added 2026-12-20,
+#: after Jonathan saw that the feet were not flat in the stand: the clause
+#: before it asked only that SOME sole geom touch the floor, and the 2 mm
+#: sole touched on its EDGE passes that. Measured over the frames the old
+#: test called standing: `fig-f1` (rise from a deep squat) median 0.3 deg,
+#: 3 % of frames with a foot past 10; `fig-v4b` (the MPC route's top)
+#: median 47.7 deg, 100 % past 10; the MPC route's own "stands" median
+#: 99.7 deg — on the sides of the feet, ankle roll at its stop. Every
+#: floor-route number before this date counted those.
+FOOT_FLAT_DEG = 10.0
 
 #: The tilt ladder's final rung: flat on the floor, every side.
 TILT_FLAT = (80.0, 180.0)
@@ -235,6 +245,30 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         self._floor_geom = floor
         self._sole_ids = frozenset(self.model.geom(n).id
                                    for n in ("l_sole", "r_sole"))
+        self._sole_list = [self.model.geom(n).id for n in ("l_sole", "r_sole")]
+        self._sole_normal = self._level_sole_normals()
+
+    def _level_sole_normals(self) -> list:
+        """Each sole's floor-facing normal, in the sole geom's own frame,
+        read at the default stance with the pelvis level (the pose that
+        stands flat open loop) — so tilt is measured against the robot's
+        OWN flat foot, not against a guess about the mesh's axes."""
+        m = self.model
+        d = mujoco.MjData(m)
+        d.qpos[:] = m.qpos0
+        d.qpos[self.joint_qpos_adr] = self.default_pose
+        d.qpos[self._root_qpos + 3:self._root_qpos + 7] = [1.0, 0.0, 0.0, 0.0]
+        mujoco.mj_kinematics(m, d)
+        return [d.geom_xmat[g].reshape(3, 3).T @ np.array([0.0, 0.0, 1.0])
+                for g in self._sole_list]
+
+    def foot_tilt_deg(self) -> tuple[float, float]:
+        """(left, right) angle of each sole from level, degrees."""
+        out = []
+        for g, n in zip(self._sole_list, self._sole_normal):
+            c = float((self.data.geom_xmat[g].reshape(3, 3) @ n)[2])
+            out.append(float(np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))))
+        return out[0], out[1]
 
     def _get_obs(self) -> np.ndarray:
         gyro = self._gyro.astype(np.float32)
@@ -299,18 +333,22 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         head_z = float(self.data.xpos[self._head_id][2])
         up = float(self.data.xmat[self.trunk_body_id][8])
         other, soles = self.floor_contacts()
-        standing = is_standing(base_z, head_z, up, other, soles)
+        tilt = max(self.foot_tilt_deg())
+        standing = is_standing(base_z, head_z, up, other, soles, tilt)
         return {"standing": bool(standing), "base_z": base_z, "head_z": head_z,
-                "upright": up, "other_contacts": other, "sole_contacts": soles}
+                "upright": up, "other_contacts": other, "sole_contacts": soles,
+                "foot_tilt": tilt}
 
 
 def is_standing(base_z: float, head_z: float, upright: float,
-                other_contacts: int, sole_contacts: int) -> bool:
-    """The five clauses, as a pure function so each can be tested ALONE."""
+                other_contacts: int, sole_contacts: int, foot_tilt: float) -> bool:
+    """The six clauses, as a pure function so each can be tested ALONE.
+    `foot_tilt` is the WORSE sole's angle from level, degrees."""
     return bool(base_z >= STAND_BASE_FRAC * BASE_STAND_Z
                 and head_z >= STAND_HEAD_FRAC * HEAD_STAND_Z
                 and upright >= STAND_UPRIGHT
-                and other_contacts == 0 and sole_contacts > 0)
+                and other_contacts == 0 and sole_contacts > 0
+                and foot_tilt <= FOOT_FLAT_DEG)
 
 
 def make_figurobot_env(**kwargs) -> FigurobotWalkEnv:

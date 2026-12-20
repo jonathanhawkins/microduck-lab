@@ -99,7 +99,7 @@ def main(argv=None) -> int:
     ap.add_argument("runs", nargs="*", type=Path)
     ap.add_argument("--episodes", type=int, default=24)
     ap.add_argument("--tilt", default="80,180")
-    ap.add_argument("--crouch", default=None, metavar="p,lo,hi[,klo,khi]",
+    ap.add_argument("--crouch", default=None, metavar="p,lo,hi[,klo,khi[,lean_lo,lean_hi]]",
                     help="also spawn from held squats with probability p, "
                          "tilted lo-hi deg (the curriculum's crouch family)")
     ap.add_argument("--filter", type=float, default=None,
@@ -115,8 +115,10 @@ def main(argv=None) -> int:
     if a.crouch:
         v = [float(x) for x in a.crouch.split(",")]
         kw = {"crouch_prob": v[0], "crouch_tilt": (v[1], v[2])}
-        if len(v) == 5:
+        if len(v) >= 5:
             kw["crouch_knee"] = (v[3], v[4])
+        if len(v) == 7:
+            kw["crouch_lean"] = (v[5], v[6])
     print(f"tilt {tilt[0]:.0f}-{tilt[1]:.0f} deg, {a.episodes} paired episodes, "
           f"noise + DR + delay on, dc envelope{', crouch ' + a.crouch if a.crouch else ''}")
     def _filter_of(run):

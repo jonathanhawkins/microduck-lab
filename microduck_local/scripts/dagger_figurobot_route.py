@@ -68,12 +68,8 @@ def expert_targets(pool, env, nominal, rng, beta):
     s = (d.qpos.copy(), d.qvel.copy(), d.act.copy(), d.time, filt_tgt)
     free = np.array([i for i, n in enumerate(env._J) if not any(
         k in n for k in ("head", "wrist", "upper_arm", "waist", "chest_roll"))])
-    cands = [nominal]
-    for _ in range(M.NS):
-        n = nominal.copy()
-        n[1:, free] += rng.normal(0, M.SIG, (M.H_KNOTS, len(free)))
-        cands.append(n)
-    return M.pick(cands, pool.map(M._ev, [(s, c) for c in cands]))
+    cands = [nominal] + [M.perturb(nominal, free, rng) for _ in range(M.NS)]
+    return M.pick(cands, pool.map(M._ev, [(s, c) for c in cands]), nominal)
 
 
 def main():

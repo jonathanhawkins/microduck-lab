@@ -155,7 +155,7 @@ def test_the_env_runs_the_dc_envelope_by_default():
 
 
 @pytest.mark.parametrize("clause", ["base_z", "head_z", "upright",
-                                    "other_contacts", "sole_contacts"])
+                                    "other_contacts", "sole_contacts", "foot_tilt"])
 def test_each_standing_clause_can_fail_the_stand_ALONE(clause):
     """Each clause flipped with the other four passing. The first version of
     this test bowed the robot AND lowered it 8 cm, so it failed on trunk
@@ -165,11 +165,34 @@ def test_each_standing_clause_can_fail_the_stand_ALONE(clause):
     up and dropped the head; this is the clause that catches that."""
     from microduck_local.robots import figurobot_env as E
     good = dict(base_z=E.BASE_STAND_Z, head_z=E.HEAD_STAND_Z, upright=1.0,
-                other_contacts=0, sole_contacts=2)
+                other_contacts=0, sole_contacts=2, foot_tilt=0.0)
     assert E.is_standing(**good)
     bad = dict(base_z=0.5 * E.BASE_STAND_Z, head_z=0.5 * E.HEAD_STAND_Z,
-               upright=0.5, other_contacts=1, sole_contacts=0)
+               upright=0.5, other_contacts=1, sole_contacts=0, foot_tilt=45.0)
     assert not E.is_standing(**{**good, clause: bad[clause]})
+
+
+@needs_model
+def test_a_stand_on_the_EDGE_of_a_foot_is_not_flat():
+    """The default stance reads ~0 deg; rolling one ankle to its stop puts
+    that sole on its edge, and the tilt says so."""
+    import mujoco
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+    env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    m, d = env.model, env.data
+    d.qpos[:] = m.qpos0
+    d.qpos[env.joint_qpos_adr] = env.default_pose
+    d.qpos[env._root_qpos + 3:env._root_qpos + 7] = [1.0, 0.0, 0.0, 0.0]
+    mujoco.mj_kinematics(m, d)
+    assert max(env.foot_tilt_deg()) < 0.5
+    roll = env._J["l_ankle_roll_joint"] if "l_ankle_roll_joint" in env._J else next(
+        i for n, i in env._J.items() if "ankle_roll" in n and n.startswith("l"))
+    q = env.default_pose.copy()
+    q[roll] = m.jnt_range[m.joint(list(env._J)[roll]).id][0]
+    d.qpos[env.joint_qpos_adr] = q
+    mujoco.mj_kinematics(m, d)
+    left, right = env.foot_tilt_deg()
+    assert left > 20.0 and right < 0.5
 
 
 @needs_model

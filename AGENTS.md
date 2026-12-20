@@ -132,16 +132,19 @@ by `setup.sh`; upstream no longer vendors them).
   five faults a light body exposed (exploration noise, PPO's KL, a free
   saturated output, snap-vs-ease, two pose-helper sign bugs) and every route
   off the floor measured so far. The trainer's `--adaptive-kl 0.01` came
-  from this body; it is opt-in. **The body CAN get up from the floor in
-  this physics**: a sampling MPC (`scripts/mpc_figurobot_route.py`), which
-  replans from the true state, stands from the policy's own straddle sit,
-  8 of 18 times, and 3 of 3 against a randomised plant it does not model.
-  Every open-loop search returned a sit. PPO trained from the controller's
-  states (`MICRODUCK_FIGUROBOT_STATES`) learned the top third of that route
-  and never the half-second launch out of the straddle. Four levers are
-  measured nulls there, DAgger off the controller included: a sampling
-  expert's commands are too jittery to clone. A floor stand is still 0/24
-  for every trained policy.
+  from this body; it is opt-in. **Whether it can stand up from the floor
+  FLAT-FOOTED is open.** A sampling MPC (`scripts/mpc_figurobot_route.py`)
+  "stood" from the policy's straddle sit 8 of 18 times — and on 2026-12-20
+  Jonathan saw the feet were not flat: 0 of those 12 routes ever stood with
+  the soles within 10 deg of level (median 99.7 deg, on the sides of the
+  feet), because `is_standing` asked only that SOME sole geom touch, and a
+  2 mm sole touched on its edge passes. Everything trained off that route
+  (the state bank, the `LAUNCH` ladder, DAgger) aimed at an ankle-stand.
+  `is_standing` now requires both soles flat (`FOOT_FLAT_DEG`); the
+  squat rises survive it (`fig-lean1` 18/24 vs zero action 15/24). **When
+  a success test is a list of contacts, check WHICH PART of the geom is
+  touching** — a contact list cannot tell a sole from its edge. A floor
+  stand is 0/24 for every trained policy.
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen

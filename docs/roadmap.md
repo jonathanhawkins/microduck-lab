@@ -22808,3 +22808,49 @@ MICRODUCK_FIGUROBOT_CROUCH=0.2,0,5,1.0,1.8 \
 
 The sit states come from `fig-floor1` at seeds 2000-2011, run for 3 s with
 DR off and filter 0.1.
+
+### CORRECTION (2026-12-20): every floor-route "stand" above was on the SIDES of the feet
+
+Jonathan, watching the renders: *the feet aren't flat when it stands up.*
+`is_standing` asked that SOME sole geom touch the floor, and this robot's
+2 mm sole touched on its EDGE passes that. Measured as each sole's angle from
+its own level at the default stance (`foot_tilt_deg`), over frames the old
+test called standing:
+
+| controller | median foot tilt | frames with a foot past 10 deg |
+|---|---|---|
+| `fig-f1`, rise from a deep squat | 0.3 deg | 3 % |
+| `fig-launch4`, from route progress 0.5-0.8 | 3.5 deg | 21 % |
+| `fig-v4b`, from the route top | **47.7 deg** | 100 % |
+| the MPC route `b3_sit2002` | **99.7 deg** | — |
+
+**0 of the 12 MPC routes that "stood" ever stood flat-footed** (the closest
+reached 20 deg). So the claim above, "this body cannot get up from the floor
+is FALSE in this physics", is WITHDRAWN: the controller found a way onto the
+ankles, not onto the feet, and the route bank, the curricula, DAgger and the
+`LAUNCH` ladder (`fig-launch1`..`5`) all trained toward it.
+
+`is_standing` now has a sixth clause, both soles within `FOOT_FLAT_DEG` = 10 deg
+of level (`test_each_standing_clause_can_fail_the_stand_ALONE[foot_tilt]`,
+`test_a_stand_on_the_EDGE_of_a_foot_is_not_flat`). Re-scored with it, the
+squat rungs survive and shrink: `fig-lean1` **18/24** rises and stays against
+eased zero action's **15/24** (knee 1.5-1.8, lean 0.3-0.9); `fig-f1` 15/24 =
+zero action 15/24 on its own rung (was 22/24 vs 22/24).
+
+The MPC with a flat-feet cost (`--weights '{"flat":3,...}'`, `tilt` logged):
+
+* from the edge-stand at the route top it flattens the feet and STANDS FLAT
+  (tilt 5-9 deg) for ~1 s before its balance flails — a flat stand exists
+  at the top;
+* from two straddle sits it does not stand in 6 s. One (`sit2004`) finds a
+  new state: all the weight on two flat soles (tilt 1-6 deg, load 1.0),
+  pelvis 0.13-0.17 m, folded face down over the feet (upright -0.2). Zero
+  action, `fig-lean1` and `fig-launch4` all score 0/8 at every point of it.
+
+A smoother expert (the request that turned this up) was not finished: an
+expert-quality sweep (label jitter vs. success, `plan_cost` / `walk` /
+`lam_frac` in `mpc_figurobot_route.SMOOTH`) was started and stopped, because
+the expert it would have smoothed stands on its ankles. **Next:** does a
+flat-footed floor route exist at all? Sweep the flat-cost MPC over the sits,
+seeds and weights (minutes each) before smoothing or cloning anything.
+

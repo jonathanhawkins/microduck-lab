@@ -46,15 +46,40 @@ BETA = [1.0]
 MODE = ["argmin"]
 
 
-def pick(cands, costs):
-    if MODE[0] == "argmin":
-        return cands[int(np.argmin(costs))]
+#: Smoothing (all OFF = the original controller): `plan_cost` charges a
+#: candidate for its squared departure from the plan it was perturbed from
+#: (MPPI's control cost — without it nothing ties one replan to the last);
+#: `lam_frac` is the MPPI temperature as a fraction of (median - min) cost;
+#: `walk` draws the knot noise as a random walk (correlated across knots).
+SMOOTH = dict(plan_cost=0.0, lam_frac=0.2, walk=False)
+
+
+def perturb(nominal, free, rng, sig=None):
+    sig = SIG if sig is None else sig
+    n = nominal.copy()
+    if SMOOTH["walk"]:
+        eps = np.cumsum(rng.normal(0, sig / np.sqrt(H_KNOTS), (H_KNOTS, len(free))), axis=0)
+    else:
+        eps = rng.normal(0, sig, (H_KNOTS, len(free)))
+    n[1:, free] += eps
+    return n
+
+
+def pick(cands, costs, nominal=None):
     c = np.asarray(costs, float)
-    lam = max(0.2 * (np.median(c) - c.min()), 1e-6)
+    if nominal is not None and SMOOTH["plan_cost"] > 0:
+        dev = np.array([np.mean((np.asarray(k) - nominal) ** 2) for k in cands])
+        c = c + SMOOTH["plan_cost"] * dev
+    if MODE[0] == "argmin":
+        return cands[int(np.argmin(c))]
+    lam = max(SMOOTH["lam_frac"] * (np.median(c) - c.min()), 1e-6)
     w = np.exp(-(c - c.min()) / lam)
     w /= w.sum()
     return np.tensordot(w, np.asarray(cands), axes=1)
-_W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0)
+#: `flat`: charge for the soles' tilt from level (degrees / 90, both feet
+#: summed). 0 = the original cost, under which every route here "stood" on
+#: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
+_W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0)
 _env = None
 _nsub = 4
 
@@ -87,6 +112,7 @@ def cost(e) -> tuple[float, bool]:
          + _W["up"] * (1 - r["upright"]) / 2 + _W["gap"] * e.tuck_gap()
          + _W["apart"] * max(e.feet_apart() - 0.10, 0)
          + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30
+         + _W["flat"] * sum(e.foot_tilt_deg()) / 90.0
          - _W["stand"] * r["standing"])
     return c, bool(r["standing"])
 
@@ -161,7 +187,7 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
             nominal[-1] = nominal[-2]
             r = real.standing_report()
             c, st = cost(real)
-            log.append(dict(filt=real._mpc_filt.tolist(), t=round(d.time, 2), qpos=d.qpos.tolist(), qvel=d.qvel.tolist(),
+            log.append(dict(tilt=max(real.foot_tilt_deg()), filt=real._mpc_filt.tolist(), t=round(d.time, 2), qpos=d.qpos.tolist(), qvel=d.qvel.tolist(),
                             cost=c, standing=st, base=r["base_z"], head=r["head_z"],
                             up=r["upright"], load=real.sole_load(),
                             apart=real.feet_apart(), gap=real.tuck_gap()))
@@ -169,6 +195,7 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
                 print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
                       f"head {r['head_z']:.2f} up {r['upright']:+.2f} "
                       f"load {real.sole_load():.2f} apart {real.feet_apart():.2f} "
+                      f"tilt {max(real.foot_tilt_deg()):.0f} "
                       f"stand {st} ({time.time() - t0:.0f}s)", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     json.dump(log, open(out, "w"))
