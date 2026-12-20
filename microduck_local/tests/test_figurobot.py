@@ -535,3 +535,26 @@ def test_lift_gate_is_OFF_by_default_and_scales_tuck_and_flat_by_PELVIS_HEIGHT()
     on.lift_gate = True
     assert on._phi_tuck() == pytest.approx(raw_t * want)
     assert on._phi_flat() == pytest.approx(raw_f * want)
+
+
+def test_attitude_scaffold_is_OFF_by_default_and_RIGHTS_the_trunk_when_on():
+    """The scaffold must touch nothing when off (every earlier run stays
+    bit-identical), and when on must turn the trunk TOWARD upright."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv
+    off = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    off.reset(seed=3)
+    for _ in range(5):
+        off.step(np.zeros(off.nj, np.float32))
+    assert not off.data.xfrc_applied.any()
+    on = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, attitude=1.0)
+    on.reset(seed=3)
+    import mujoco
+    on.data.qvel[:] = 0.0
+    mujoco.mj_forward(on.model, on.data)
+    u = on.data.xmat[on.trunk_body_id].reshape(3, 3)[:, 2]
+    assert on._apply_attitude_assist() > 0.0
+    tau = on.data.xfrc_applied[on.trunk_body_id, 3:6]
+    # turning u toward world +z is rotation about u x z
+    assert float(np.dot(tau, np.cross(u, [0.0, 0.0, 1.0]))) > 0.0
+    k = on.attitude * on._weight * 0.15
+    assert np.linalg.norm(tau) <= k + 1e-9

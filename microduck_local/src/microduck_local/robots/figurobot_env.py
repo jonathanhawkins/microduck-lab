@@ -155,7 +155,8 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_TUCK", "MICRODUCK_FIGUROBOT_LOAD",
               "MICRODUCK_FIGUROBOT_NARROW", "MICRODUCK_FIGUROBOT_STATES",
               "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH",
-              "MICRODUCK_FIGUROBOT_FLAT", "MICRODUCK_FIGUROBOT_LIFT_GATE")
+              "MICRODUCK_FIGUROBOT_FLAT", "MICRODUCK_FIGUROBOT_LIFT_GATE",
+              "MICRODUCK_FIGUROBOT_ATTITUDE")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -211,6 +212,8 @@ def knobs_from_environ(environ=None) -> dict:
         out["flat"] = float(env[KNOB_PREFIX + "FLAT"])
     if env.get(KNOB_PREFIX + "LIFT_GATE"):
         out["lift_gate"] = env[KNOB_PREFIX + "LIFT_GATE"].strip().lower() in ("1", "true", "yes", "on")
+    if env.get(KNOB_PREFIX + "ATTITUDE"):
+        out["attitude"] = float(env[KNOB_PREFIX + "ATTITUDE"])
     if env.get(KNOB_PREFIX + "NARROW"):
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
@@ -435,7 +438,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
                  launch: tuple | None = None, flat: float = 0.0,
-                 lift_gate: bool = False, **kwargs):
+                 lift_gate: bool = False, attitude: float = 0.0, **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -540,6 +543,18 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: economy ranked lying in it above the route's own states. Mass over
         #: flat feet is only worth something with the pelvis up.
         self.lift_gate = bool(lift_gate)
+        #: A SCAFFOLD, to be faded to 0 over a chain (0 = off, the default).
+        #: A PD torque on the trunk that turns its up-axis toward vertical,
+        #: peak `attitude * weight * ATTITUDE_ARM_M` N.m, fading to zero as
+        #: the trunk arrives. Why: on the head-free flat route the policy
+        #: (`fig-nh2`) never makes the move from the route's own frog (pelvis
+        #: 0.06 m, mass over the feet, upright ~0) to the split sit (upright
+        #: +0.9, pelvis 0.18 m), not even with DR, noise and delay off (0/12
+        #: either way). The planner does it in 0.7 s. A state no rollout
+        #: reaches has no learned value, so this makes the rollouts reach it.
+        #: The Asimov's lift assist tipped its trunk over the forearms; its
+        #: ATTITUDE PD was the right kind of help, and this copies that.
+        self.attitude = float(attitude)
         self._weight = float(self.model.body_subtreemass[
             int(self.model.body_rootid[self.trunk_body_id])]) * 9.81
         self._root_body = int(self.model.body_rootid[self.trunk_body_id])
@@ -760,6 +775,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed, options=options)
+        self.data.xfrc_applied[:] = 0.0    # MuJoCo never clears it itself
         opts = options or {}
         self.spawn_tilt = self.spawn(opts.get("tilt_deg"), opts.get("family"))
         self._refresh_derived()
@@ -926,7 +942,24 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         terms["flight_penalty"] = -self.W_FLIGHT if (other + soles) == 0 else 0.0
         return float(sum(terms.values())), terms
 
+    def _apply_attitude_assist(self) -> float:
+        """Write the attitude scaffold into `xfrc_applied`; returns |tau|.
+        A no-op that touches nothing when the knob is off."""
+        if self.attitude <= 0.0:
+            return 0.0
+        b = self.trunk_body_id
+        u = self.data.xmat[b].reshape(3, 3)[:, 2]
+        k = self.attitude * self._weight * ATTITUDE_ARM_M
+        w = self.data.cvel[b][:3]          # angular velocity, world frame
+        tau = k * np.cross(u, [0.0, 0.0, 1.0]) - ATTITUDE_DAMP_S * k * w
+        n = float(np.linalg.norm(tau))
+        if n > k:
+            tau *= k / n
+        self.data.xfrc_applied[b, 3:6] = tau
+        return float(min(n, k))
+
     def step(self, action):
+        self._apply_attitude_assist()
         if self.action_filter < 1.0:
             self._filt = (self._filt + self.action_filter
                           * (np.asarray(action, np.float32) - self._filt)
@@ -940,6 +973,11 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             info["getup"] = score_trace(self.trace)
         return obs, reward, terminated, truncated, info
 
+
+#: `attitude`: the lever the scaffold's peak torque is quoted against, and
+#: its rate damping in seconds.
+ATTITUDE_ARM_M = 0.15
+ATTITUDE_DAMP_S = 0.1
 
 #: `_on_feet`: the launch ends upright at least this much (the MPC route
 #: passes 0.93 there).
