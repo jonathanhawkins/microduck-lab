@@ -22902,3 +22902,22 @@ loses `fig-flat1`'s 4/12 at the top. That is the third DAgger null, and the
 first with an expert that is both smooth and aimed at the right stand — so
 label jitter was never the blocker. The student cannot reproduce from its
 90-float observation what a planner does from the true state.
+
+**The flat-route chain (PPO from `flat_bank_v1`, DR + noise + delay, filter 0.3; flat-footed stands, 12 eps per band):**
+
+| run | added | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | below 0.5 |
+|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 |
+| `fig-launch4` (edge-route lineage) | — | 3 | 0 | 0 | 0 |
+| `fig-flat1` | band 0.8-1.0, 1.5 M | 4 | 1 | 0 | 0 |
+| `fig-flat2` | band 0.7-1.0, 6 M | 7 | 1 | 0 | 0 |
+| `fig-flat3` | + `FLAT` 60 (signed flat-soles potential) | 9 | 3 | 0 | 0 |
+| `fig-flat4` | + `TUCK` 100 | 8 | 3 | 0 | 0 |
+| `fig-flat5` | `FLAT` 150, band 0.7-1.0 | 10 | 3 | 0 | 0 |
+| `fig-flat6` | + `TRACK` 2 (follow the route it spawned from) | 8 | **5** | **2** | 0 |
+
+Traces said why the middle stuck: from 0.6-0.75 the policy (warm from the
+edge-route lineage) rolls its soles as it rises (24 -> 58 deg), or lifts its
+trunk faster than it moves its mass and sits back (gap 0.03 -> 0.23 m). The
+signed flat-soles term fixed the top; following the planner's realised
+unfold is the first lever to move a band below 0.75.
