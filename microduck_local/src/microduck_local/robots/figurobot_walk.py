@@ -365,7 +365,7 @@ def obs_slots() -> tuple:
 class FigurobotBody(_SPEC_BASE):
     """Figurobot FR-R1 at level 1 — `spec()` builds the one instance."""
 
-    TASKS = ("walk", "getup")
+    TASKS = ("walk", "getup", "route")
 
     def contract(self):
         from .. import contract as C
@@ -395,6 +395,8 @@ class FigurobotBody(_SPEC_BASE):
             return E.FigurobotWalkEnv
         if task == "getup":
             return E.FigurobotGetupEnv
+        if task == "route":
+            return E.FigurobotRouteEnv
         raise NotImplementedError(
             f"figurobot has no {task!r} task — it has {', '.join(self.TASKS)}")
 

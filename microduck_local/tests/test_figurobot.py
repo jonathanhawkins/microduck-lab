@@ -7,6 +7,7 @@ and skip without it, as every fetched body's tests do.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -809,3 +810,37 @@ def test_a_TASK_run_of_the_getup_resolves_its_recipe_and_its_finish(tmp_path):
     assert vs.handoff_filter_for(p) is None
     (run / "run.json").write_text(json.dumps({"robot": "microduck", "task": "getup"}))
     assert vs.handoff_filter_for(p) is None
+
+
+ROUTE_1008 = Path(".cache/figurobot_routes/lat3_dr_floor1008.json")
+
+
+@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+def test_the_ROUTE_task_tells_the_policy_its_phase_and_cuts_when_it_strays():
+    """The route task: the phase rides in the command slots, the planner's
+    targets pass UNCLIPPED as the feed-forward (they exceed +/-4 on a quarter
+    of rows, and the clipped replay was not the motion that stood), and an
+    episode that leaves the route ENDS — the split other economies paid for
+    earns nothing here."""
+    import numpy as np
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+    from microduck_local.robots import figurobot_walk as W
+    env = FigurobotRouteEnv(route=str(ROUTE_1008), domain_rand=False, obs_noise=False)
+    o, _ = env.reset(seed=0, options={"family": "floor"})
+    cmd = slice(*W.OBS_COMMAND)
+    assert o[cmd][0] == 0.0 and o[cmd][1] == 1.0
+    need = np.abs((env._rf - env.default_pose) / np.asarray(env.robot.action_scale)).max()
+    assert env._act_clip >= need > 4.0
+    for _ in range(20):
+        o, *_ = env.step(np.zeros(env.nj, np.float32))
+    assert np.isclose(o[cmd][0], 10 / (env._rows - 1), atol=1e-6)   # 2 steps per row
+    # a residual that throws the robot off the route is cut, early
+    env.reset(seed=1, options={"family": "floor"})
+    cut = None
+    for t in range(400):
+        _, _, te, tr, info = env.step(np.full(env.nj, 16.0, np.float32))
+        if te or tr:
+            cut = (te, t)
+            break
+    assert cut is not None and cut[0] and cut[1] < 150
+    assert "route_row" in info and "getup" in info

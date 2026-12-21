@@ -46,13 +46,17 @@ carrying rather than take it on trust:
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 
 import mujoco
 import numpy as np
 
 from .. import contract as C
 from ..walk_env import MicroduckWalkEnv
+
+_NEG_Z_ = np.array([0.0, 0.0, -1.0])
 from . import figurobot_walk as W
 
 #: Episode length. 6 s: the duck rose in 0.2-1.3 s and Asimov in ~3.4 s; a
@@ -159,7 +163,8 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE",
               "MICRODUCK_FIGUROBOT_HOME", "MICRODUCK_FIGUROBOT_CLEAN",
               "MICRODUCK_FIGUROBOT_SMOOTH", "MICRODUCK_FIGUROBOT_IDLE",
-              "MICRODUCK_FIGUROBOT_STEP", "MICRODUCK_FIGUROBOT_SLIDE_CUT")
+              "MICRODUCK_FIGUROBOT_STEP", "MICRODUCK_FIGUROBOT_SLIDE_CUT",
+              "MICRODUCK_FIGUROBOT_ROUTE")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -267,6 +272,17 @@ def knobs_from_environ(environ=None) -> dict:
         out["narrow"] = float(env[KNOB_PREFIX + "NARROW"])
     if env.get(KNOB_PREFIX + "LOAD"):
         out["load"] = float(env[KNOB_PREFIX + "LOAD"])
+    if env.get(KNOB_PREFIX + "ROUTE"):
+        # "route.json[,residual_scale[,end_row[,tail_steps]]]": the `route` task's reference — one
+        # planner route, tracked by phase with a residual on its targets.
+        v = env[KNOB_PREFIX + "ROUTE"].split(",")
+        out["route"] = v[0]
+        if len(v) > 1:
+            out["route_residual"] = float(v[1])
+        if len(v) > 2:      # track rows 0..end, then hold that row
+            out["route_end"] = int(v[2])
+        if len(v) > 3:      # ...for this many control steps
+            out["route_tail"] = int(v[3])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -1222,3 +1238,147 @@ def score_trace(trace) -> dict:
     tail = t[-STAY_STEPS:]
     stayed = bool(len(tail) == STAY_STEPS and tail.mean() >= STAY_FRAC)
     return {"rose": t_rise is not None, "stayed": stayed, "t_rise": t_rise}
+
+
+#: `FigurobotRouteEnv`: tracking kernels (joint mse rad^2, pelvis-height m,
+#: gravity-direction distance), the deviation that ENDS an episode, the hold
+#: after the route's last row, and the share of spawns at the route's start.
+ROUTE_POSE_STD2 = 0.10
+ROUTE_Z_STD = 0.05
+ROUTE_G_STD = 0.25
+ROUTE_CUT_POSE = 0.40
+ROUTE_CUT_Z = 0.10
+ROUTE_CUT_G = 0.70
+ROUTE_TAIL_STEPS = 50
+ROUTE_START_PROB = 0.25
+
+
+class FigurobotRouteEnv(FigurobotGetupEnv):
+    """ONE planner route from the floor, learned as a TIME-INDEXED skill: the
+    DeepMimic recipe, with the planner's recorded servo targets as the
+    feed-forward and the policy as a residual on top of them.
+
+    Why (Track 15 of docs/roadmap.md). The sampling planner stands this body
+    up flat-footed from the floor on a randomised plant, and nothing learned
+    has: three DAgger clones rose from no band, PPO on the route's states
+    (`STATES`, `TRACK`) owns the top half and parks in a split below it, and
+    replaying the planner's targets OPEN LOOP stands 0/7. Every one of those
+    policies had to infer from 90 floats WHERE ON THE ROUTE it was. Here it
+    is told — the route's phase goes in the three command slots, which a
+    get-up never used — and it only has to learn the FEEDBACK that the open-
+    loop replay lacks. The phase is a clock on the robot (time since the
+    get-up began), so this is deployable; the route's targets are a fixed
+    table shipped beside the ONNX, like an animation.
+
+    Episodes start from a recorded state of the route (reference-state
+    init), `ROUTE_START_PROB` of them at its first row — the floor — and are
+    CUT once the robot strays (`ROUTE_CUT_*`), so the split that four
+    economies here paid for is worth nothing: it is off the route.
+    """
+
+    def __init__(self, *args, route: str | None = None,
+                 route_residual: float = 0.5, route_end: int | None = None,
+                 route_tail: int = ROUTE_TAIL_STEPS, **kwargs):
+        kwargs.setdefault("action_filter", 0.3)
+        super().__init__(*args, **kwargs)
+        if not route:
+            raise ValueError("the route task needs route=<planner route .json>")
+        rows = json.loads(Path(route).read_text())
+        #: Track only rows [0, route_end] and then HOLD that row for
+        #: `route_tail` steps. Why: the planner's walk-in after its first
+        #: stand (route 1008, rows 105-199) SLIDES the feet 0.44 -> 0.29 m
+        #: with neither sole ever lifting, and ends 0.29 m wide, not in the
+        #: rest stand — tracking it teaches the shuffle Jonathan objected to.
+        #: The walk-in belongs to the finisher, which places its feet.
+        if route_end is not None:
+            rows = rows[:int(route_end) + 1]
+        self.route_end = None if route_end is None else int(route_end)
+        self.route_tail = int(route_tail)
+        self.route = str(route)
+        self.route_residual = float(route_residual)
+        self._rq = np.array([r["qpos"] for r in rows], float)
+        self._rv = np.array([r["qvel"] for r in rows], float)
+        self._rf = np.array([r["filt"] for r in rows], float)
+        n = len(rows)
+        self._rg = np.empty((n, 3))
+        for i in range(n):
+            q = self._rq[i, self._root_qpos + 3:self._root_qpos + 7]
+            self._rg[i] = C.quat_rotate_inverse(q, _NEG_Z_)
+        self._rows = n
+        # The reference must pass: the planner's targets exceed the policy's
+        # +/-4 clip on 22-27 % of rows, and a clipped feed-forward is not the
+        # motion that stood. The JOINT limits still bound the servos.
+        need = np.abs((self._rf - self.default_pose) / np.asarray(
+            self.robot.action_scale)).max()
+        self._act_clip = max(self._act_clip, float(need) + 2.0)
+        self._r0 = 0
+        self._res = np.zeros(self.nj, np.float32)
+
+    # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
+    def _row(self) -> float:
+        return min(self._r0 + self.step_count / TRACK_ROW_STEPS, self._rows - 1.0)
+
+    def _ref(self, arr):
+        r = self._row()
+        i = int(np.floor(r))
+        j = min(i + 1, self._rows - 1)
+        w = r - i
+        return (1 - w) * arr[i] + w * arr[j]
+
+    def _sample_commands(self) -> None:
+        self.twist_cmd[:] = 0.0
+
+    def _get_obs(self) -> np.ndarray:
+        if hasattr(self, "_rows"):
+            self.twist_cmd[:] = (self._row() / (self._rows - 1), 1.0, 0.0)
+        return super()._get_obs()
+
+    def spawn(self, tilt_deg=None, family=None) -> float:
+        r, m, d = self._rng, self.model, self.data
+        start = (r.uniform() < ROUTE_START_PROB) if family != "mid" else False
+        self._r0 = 0 if (start or family == "floor") else int(r.integers(0, self._rows - 10))
+        i = self._r0
+        d.qpos[:] = self._rq[i]
+        d.qvel[:] = self._rv[i]
+        d.qpos[self._root_qpos:self._root_qpos + 2] = 0.0
+        mujoco.mj_forward(m, d)
+        self._prime_here()
+        self._res[:] = 0.0
+        self.max_steps = int((self._rows - 1 - i) * TRACK_ROW_STEPS) + self.route_tail
+        return 0.0
+
+    def _deviation(self) -> tuple[float, float, float]:
+        j = self.joint_qpos_adr
+        e = self.data.qpos[j] - self._ref(self._rq)[j]
+        dz = float(self.data.qpos[self._root_qpos + 2] - self._ref(self._rq)[self._root_qpos + 2])
+        dg = float(np.linalg.norm(self._projected_gravity() - self._ref(self._rg)))
+        return float(np.mean(e * e)), dz, dg
+
+    def _compute_reward(self):
+        pose, dz, dg = self._deviation()
+        terms = {
+            "route_pose": 0.5 * float(np.exp(-pose / ROUTE_POSE_STD2)),
+            "route_z": 0.2 * float(np.exp(-(dz / ROUTE_Z_STD) ** 2)),
+            "route_up": 0.3 * float(np.exp(-(dg / ROUTE_G_STD) ** 2)),
+            "residual": -0.02 * float(np.mean(self._res * self._res)),
+        }
+        rep = self.standing_report()
+        self._stood = bool(rep["standing"])
+        terms["stand_tail"] = (0.5 if (self._stood and self._row() >= self._rows - 1) else 0.0)
+        return float(sum(terms.values())), terms
+
+    def step(self, action):
+        a = np.asarray(action, np.float32)
+        self._res = (self._res + self.action_filter * (a - self._res)).astype(np.float32)
+        ff = (self._ref(self._rf) - self.default_pose) / np.asarray(self.robot.action_scale)
+        total = (ff + self.route_residual * self._res).astype(np.float32)
+        obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)
+        pose, dz, dg = self._deviation()
+        off = pose > ROUTE_CUT_POSE or abs(dz) > ROUTE_CUT_Z or dg > ROUTE_CUT_G
+        if off and not truncated:
+            terminated = True
+        self.trace.append(self._stood)
+        if terminated or truncated:
+            info["getup"] = score_trace(self.trace)
+            info["route_row"] = self._row()
+        return obs, reward, terminated, truncated, info
