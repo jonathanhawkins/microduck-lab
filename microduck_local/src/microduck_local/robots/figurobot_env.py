@@ -246,8 +246,10 @@ def knobs_from_environ(environ=None) -> dict:
         # "w,min_air": a sole that lands after >= min_air control steps in
         # the air is a STEP, paid w x (feet gap at lift-off - gap now) —
         # SIGNED, so a step out and back sums to zero.
-        w, a = env[KNOB_PREFIX + "STEP"].split(",")
-        out["step"] = (float(w), int(a))
+        # optional third value: the foot must rise this many metres above
+        # its lift-off height, so a 4 mm scoot is not a step.
+        v = env[KNOB_PREFIX + "STEP"].split(",")
+        out["step"] = (float(v[0]), int(v[1]), *(float(x) for x in v[2:3]))
     if env.get(KNOB_PREFIX + "SLIDE_CUT"):
         # "metres,grace_steps": end the episode once the planted soles have
         # slid this far in total after the first grace_steps — sliding is
@@ -424,9 +426,14 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         if self.step_pay[0]:
             gap = self.feet_apart()
             for k in range(2):
+                fz = float(self.data.xpos[self._foot_ids[k]][2])
                 if prev[k] and not on[k]:
                     self._gap_at_lift[k] = gap
-                elif on[k] and not prev[k] and air_before[k] >= self.step_pay[1]:
+                    self._z_at_lift[k] = self._z_peak[k] = fz
+                elif not on[k]:
+                    self._z_peak[k] = max(self._z_peak[k], fz)
+                elif (not prev[k] and air_before[k] >= self.step_pay[1]
+                      and self._z_peak[k] - self._z_at_lift[k] >= self.step_pay[2]):
                     self._step_gain += self.step_pay[0] * (self._gap_at_lift[k] - gap)
         if self.clean == (0.0, 0.0):
             return 0.0, 0.0
@@ -633,7 +640,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._air = [0, 0]
         self.smooth = (float(smooth[0]), float(smooth[1]))
         self.idle = float(idle)
-        self.step_pay = (float(step[0]), int(step[1]))
+        self.step_pay = (float(step[0]), int(step[1]),
+                         float(step[2]) if len(step) > 2 else 0.0)
+        self._z_at_lift, self._z_peak = [0.0, 0.0], [0.0, 0.0]
         self.slide_cut = (float(slide_cut[0]), int(slide_cut[1]))
         self._slid = 0.0
         self._gap_at_lift = [0.0, 0.0]

@@ -744,3 +744,19 @@ def test_SLIDE_CUT_ends_the_episode_once_the_soles_have_slid_too_far():
     off.reset(seed=0, options={"tilt_deg": 0.0})
     off._slid = 9.0
     assert not off.step(np.zeros(off.nj, np.float32))[2]
+
+
+def test_STEP_min_lift_refuses_a_scoot():
+    """A landing after enough air but a 4 mm rise is a scoot, not a step."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    assert knobs_from_environ({"MICRODUCK_FIGUROBOT_STEP": "50,8,0.015"})["step"] == (50.0, 8, 0.015)
+    env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, step=(10.0, 8, 0.015))
+    env.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(25):
+        env.step(np.zeros(env.nj, np.float32))
+    gap, z = env.feet_apart(), float(env.data.xpos[env._foot_ids[0]][2])
+    for peak, pays in ((z + 0.004, False), (z + 0.03, True)):
+        env._soles_on, env._air, env._gap_at_lift = (False, True), [10, 0], [gap + 0.2, 0.0]
+        env._z_at_lift, env._z_peak = [z, 0.0], [peak, 0.0]
+        env._clean_terms()
+        assert (env._step_gain > 1.0) == pays
