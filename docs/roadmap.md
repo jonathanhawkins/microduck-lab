@@ -23158,3 +23158,59 @@ stands, it narrows by SKATING (11-30 cm of slide, 0-7 touchdowns) and with
 `slide 3, bob 2` added (`mpc_figurobot_route.py`) still skates and never
 lifts a foot to place it in 4 s — a 0.6 s horizon does not see a step pay.
 `fig-clean1`: from `fig-nh8`, bank v3 band 0.5-1.0, `CLEAN=3,2`, `HOME=50`.
+
+**Correction (same day): those touchdowns were not hops.** Recording the
+height each sole reached while "in the air" (`chain.py`, scratch), every one
+of `fig-nh8`'s 6-25 touchdowns per episode after standing was in the air for
+0-2 control steps and rose **0 mm** — contact flickers within the 2 mm
+sole-contact distance, invisible on screen. What Jonathan saw as stutter is
+the policy's **leg jitter (median 160-220 deg/s of the worst leg joint)** and
+its soles **scrubbing 43-75 cm** across the floor in 6 s while it fidgets.
+A touchdown count is the wrong instrument for "stutter"; joint speed and
+sole slide are the right ones. `CLEAN`'s touch charge prices flicker, which
+is harmless but is not what it was meant to price.
+
+`fig-clean1` (3 M, warm from `fig-nh8`) made it WORSE: band 0.75-1.0, 18/24
+rose, sole slide 20-100 cm, and it now rarely brings the feet within the
+0.20 m handoff. Charging the riser does not remove the riser's jitter — the
+Asimov's lesson again (`AGENTS.md`, "Stillness is the HOLD problem again").
+
+**What worked: a second controller, a FINISHER.** The riser hands off the
+instant it first stands (not at 0.20 m); a separate policy, trained ONLY
+from those handoff states, finishes into the rest stand:
+
+* `finish_bank_v1/v2.npz` (`.cache/figurobot_routes/`): `fig-nh8`'s state at
+  its first stand and 0.1/0.2/0.4/0.7 s later, with its filter state, from
+  80 / 240 episodes (130 / 385 states).
+* knobs: `FILTER=0.2` (a slower filter than the riser's 0.3), `SMOOTH=20,20`
+  (x20 on the joint-velocity and action-rate charges), `HOME=150`,
+  `NARROW=150`, `CLEAN=2,2`, `IDLE=1.5` (new: paid per step HELD in
+  `standing_report()["idle"]`), `EPISODE=6`.
+* zero action from those states: 5/26 still standing at 6 s. `fig-nh8`
+  continuing: 23/26 standing, 6/26 idle, worst-leg speed median 178 deg/s,
+  slide 50 cm.
+
+| finisher | from | standing at 6 s | idle at 6 s | worst-leg speed | sole slide |
+|---|---|---|---|---|---|
+| `fig-fin1` (random init, no IDLE pay) | bank v1 | 22/26 | 0/26 (feet 0.21 m) | 3 deg/s | 15 cm |
+| `fig-fin2` (from fin1, `IDLE=1.5`, `HOME`/`NARROW` 150) | bank v1 | 21/26 | **15/26** | 5 deg/s | 21 cm |
+
+End to end, `fig-nh8` -> `fig-fin2` from route band 0.75-1.0 (24 eps, 12 s):
+**rose 18/24, all 15 still standing ended IDLE, median 1.8-2.4 s from first
+stand to idle, worst-leg speed 2-4 deg/s** (riser alone: 162-224), no
+visible hops. Render: `runs/_renders/figurobot_fin2mid_chain.mp4`.
+
+**It does not STEP — it glides.** The feet come in by a smooth 15-30 cm
+slide. Two attempts at real steps:
+1. RL: `fig-fin3` (from fin2, `CLEAN=3,10,8` — slide x5, and a landing after
+   >= 8 steps of air is free) at 0.9 M: still glides, 7/12 idle, no landing
+   after more than 6 steps of air. Charging the slide does not make the
+   policy discover a step.
+2. A scripted whole-body-IK stepper (scratch `step/`): from `fig-nh8`'s
+   first-stand states single support is kinematically UNREACHABLE (the CoM
+   can be moved only 9-13 of the 16-20 cm to either sole with both feet
+   planted); from `fig-fin2`'s calm 0.15-0.27 m stances it IS reachable, but
+   open-loop and with a CoM-feedback closed-loop IK the robot topples during
+   the lift or the swing in 10/10 trials — the servos sag under the full
+   load of one leg and the CoM leaves the sole. A step needs a balance
+   controller this repo does not have yet.

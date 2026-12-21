@@ -699,3 +699,30 @@ def test_a_landing_after_MIN_AIR_steps_is_a_free_STEP_and_a_hop_is_charged():
         old.step(np.zeros(old.nj, np.float32))
     old._soles_on, old._air = (False, True), [12, 0]    # no min_air: every landing
     assert old._clean_terms() == (-1.0, 0.0)
+
+
+def test_STEP_pays_a_real_step_by_the_gap_it_closes_and_ignores_a_flicker():
+    """`step=(w, min_air)`: a landing after >= min_air steps of air pays
+    w x (gap at lift-off - gap now), signed; a contact flicker pays nothing,
+    and the term is off by default."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    assert knobs_from_environ({"MICRODUCK_FIGUROBOT_STEP": "50,8"})["step"] == (50.0, 8)
+    env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, step=(10.0, 8))
+    env.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(25):
+        env.step(np.zeros(env.nj, np.float32))
+    gap = env.feet_apart()
+    env._soles_on, env._air, env._gap_at_lift = (False, True), [10, 0], [gap + 0.2, 0.0]
+    env._clean_terms()
+    assert env._step_gain == pytest.approx(10.0 * 0.2)
+    env._soles_on, env._air, env._gap_at_lift = (False, True), [2, 0], [gap + 0.2, 0.0]
+    env._clean_terms()
+    assert env._step_gain == 0.0                      # a 3-step flicker is not a step
+    env._soles_on, env._air, env._gap_at_lift = (False, True), [10, 0], [gap - 0.05, 0.0]
+    env._clean_terms()
+    assert env._step_gain == pytest.approx(-10.0 * 0.05)   # stepping OUT costs
+    off = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    off.reset(seed=0, options={"tilt_deg": 0.0})
+    off._soles_on, off._air = (False, True), [10, 0]
+    off._clean_terms()
+    assert off._step_gain == 0.0
