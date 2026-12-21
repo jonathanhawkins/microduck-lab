@@ -80,7 +80,48 @@ def pick(cands, costs, nominal=None):
 #: summed). 0 = the original cost, under which every route here "stood" on
 #: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
 _W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0,
-          headc=0.0, home=0.0, lat=0.0, slide=0.0, bob=0.0)
+          headc=0.0, home=0.0, lat=0.0, slide=0.0, bob=0.0,
+          ref=0.0, refup=0.0, refz=0.0, reffz=0.0, refpull=0.5, arms=0.0)
+
+#: `arms`: the mean |q - default| over the ARM joints, rad. The first human
+#: route's rise flung both arms out sideways, which nothing charged.
+
+#: `--ref keyframes.json`: an AUTHORED route to follow — `[{"t": s, "q": [27
+#: joint targets], "up": trunk uprightness, "z": pelvis height}, ...]`,
+#: piecewise-linear (cosine-eased) in time. `ref` charges the mean squared
+#: joint error to it, `refup`/`refz` the trunk's; `reffz` the CHEST's
+#: direction (`"fz"`, the world z of the trunk's forward axis: -1 face down,
+#: 0 upright) — uprightness alone reads ~0 prone AND supine, and the first
+#: guided run rolled onto its back in its first second and tracked the
+#: joints lying face up; `refpull` blends the
+#: nominal plan toward the reference's own targets before sampling, so the
+#: planner searches AROUND the authored motion rather than from scratch.
+#: The standing terms (head/up/gap/apart/base) are scaled by the reference's
+#: progress toward its LAST keyframe, so a robot asked to kneel is not paid
+#: for lunging at a stand. Why: the open-loop authored human get-up (prone,
+#: push-up, hands and knees, kneel, half-kneel, stand) breaks at the kneel —
+#: it pitches over its knees — and the half-kneel holds statically in only 2
+#: of 324 authored variants: a person passes through it with feedback.
+_REF = dict(t=None, q=None, up=None, z=None, fz=None, t0=0.0)
+
+
+def _ref_at(t):
+    T = _REF["t"]
+    t = float(np.clip(t, T[0], T[-1]))
+    i = min(int(np.searchsorted(T, t, side="right")) - 1, len(T) - 2)
+    w = (t - T[i]) / max(T[i + 1] - T[i], 1e-9)
+    w = 0.5 - 0.5 * np.cos(np.pi * w)
+    lerp = lambda a: (1 - w) * a[i] + w * a[i + 1]
+    return lerp(_REF["q"]), lerp(_REF["up"]), lerp(_REF["z"]), t / T[-1], lerp(_REF["fz"])
+
+
+def _load_ref(path):
+    rows = json.load(open(path))
+    _REF["t"] = np.array([r["t"] for r in rows], float)
+    _REF["q"] = np.array([r["q"] for r in rows], float)
+    _REF["up"] = np.array([r.get("up", np.nan) for r in rows], float)
+    _REF["z"] = np.array([r.get("z", np.nan) for r in rows], float)
+    _REF["fz"] = np.array([r.get("fz", np.nan) for r in rows], float)
 
 #: `lat`: the SIDEWAYS foot separation (across the trunk's heading) the low
 #: phase is asked for, and the pelvis height below which it is asked. Why:
@@ -209,9 +250,11 @@ def _mk():
                              tilt_range=(80.0, 180.0))
 
 
-def _init(weights, beta=1.0):
+def _init(weights, beta=1.0, ref=None, t0=0.0):
     global _env, _nsub
     _W.update(weights)
+    if ref:
+        _load_ref(ref); _REF["t0"] = t0
     BETA[0] = beta
     _env = _mk()
     _nsub = int(round(0.02 / _env.model.opt.timestep))
@@ -227,13 +270,26 @@ def _setstate(e, s):
 def cost(e) -> tuple[float, bool]:
     """Distance from standing, from quantities the env defines."""
     r = e.standing_report()
-    c = (_W["head"] * max(0.54 - r["head_z"], 0) / 0.54
+    rc, sw = 0.0, 1.0
+    if _REF["t"] is not None:
+        q, u, z, prog, fz = _ref_at(e.data.time - _REF["t0"])
+        jq = e.data.qpos[e.joint_qpos_adr]
+        rc = _W["ref"] * float(np.mean((jq - q) ** 2))
+        if not np.isnan(u):
+            rc += _W["refup"] * (r["upright"] - u) ** 2
+        if not np.isnan(z):
+            rc += _W["refz"] * ((r["base_z"] - z) / 0.1) ** 2
+        if not np.isnan(fz):
+            rc += _W["reffz"] * (float(e.data.xmat[e.trunk_body_id][6]) - fz) ** 2
+        sw = prog ** 4
+    c = rc + sw * (_W["head"] * max(0.54 - r["head_z"], 0) / 0.54
          + _W["up"] * (1 - r["upright"]) / 2 + _W["gap"] * e.tuck_gap()
          + _W["apart"] * max(e.feet_apart() - 0.10, 0)
-         + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30
-         + _W["flat"] * sum(e.foot_tilt_deg()) / 90.0
+         + _W["base"] * max(0.30 - r["base_z"], 0) / 0.30) \
+        + (_W["flat"] * sum(e.foot_tilt_deg()) / 90.0
          + (_W["headc"] * head_touch(e) if _W["headc"] else 0.0)
          + _W["home"] * off_home(e)
+         + (_W["arms"] * np.radians(e.arm_off_deg()) if _W["arms"] else 0.0)
          + (_W["lat"] * max(LAT_M - lateral(e), 0.0) / LAT_M
             if _W["lat"] and e.data.xpos[e.trunk_body_id][2] < LAT_BELOW_Z else 0.0)
          + step_cost(e)
@@ -270,8 +326,10 @@ def _ev(args):
 
 
 def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
-        beta: float = 1.0, real_dr: bool = False):
+        beta: float = 1.0, real_dr: bool = False, ref: str | None = None):
     _W.update(weights)
+    if ref:
+        _load_ref(ref)
     BETA[0] = beta
     real = _mk()
     if real_dr:
@@ -294,9 +352,14 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
         k in n for k in ("head", "wrist", "upper_arm", "waist", "chest_roll"))])
     nominal = np.tile(real.data.qpos[real.joint_qpos_adr].copy(), (H_KNOTS + 1, 1))
     rng, log, t0 = np.random.default_rng(seed), [], time.time()
-    with Pool(4, initializer=_init, initargs=(weights, beta)) as pool:
+    _REF["t0"] = real.data.time
+    with Pool(4, initializer=_init, initargs=(weights, beta, ref, real.data.time)) as pool:
         for step in range(int(seconds / EXEC_S)):
             d = real.data
+            if ref and _W["refpull"] > 0:
+                tr = d.time - _REF["t0"]
+                rk = np.array([_ref_at(tr + i * KNOT_S)[0] for i in range(H_KNOTS + 1)])
+                nominal = nominal + _W["refpull"] * (rk - nominal)
             s = (d.qpos.copy(), d.qvel.copy(), d.act.copy(), d.time,
                  real._mpc_filt.copy())
             cands = [nominal]
@@ -366,6 +429,8 @@ def main():
     ap.add_argument("--real-dr", action="store_true",
                     help="randomise the controlled robot, not the planner's model")
     ap.add_argument("--bank", type=Path, default=None)
+    ap.add_argument("--ref", default=None, metavar="KEYFRAMES.json",
+                    help="an authored route to follow (see _REF)")
     ap.add_argument("--root", type=Path, default=Path(".cache/figurobot_routes"))
     a = ap.parse_args()
     MODE[0] = a.mode
@@ -375,7 +440,7 @@ def main():
         bank(a.bank, a.specs, a.root)
     else:
         run(a.seed, a.seconds, a.out, json.loads(a.weights), a.start, a.beta,
-            a.real_dr)
+            a.real_dr, a.ref)
 
 
 if __name__ == "__main__":

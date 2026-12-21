@@ -23415,3 +23415,71 @@ without new plumbing. Cost: about 2 cm more slide while the arms swing
 down (two or three 0-3 mm contact flickers, no new lifted step). The two
 lifted steps are unchanged. `runs/_renders/figurobot_floor_to_rest_arms_down.mp4`.
 Still open: the head tosses back during the first step.
+
+### The get-up a PERSON does: push up, hands and knees, plant a foot, stand (2026-12-21)
+
+Jonathan: "pushing itself up like a person would do, where they go from
+their knees to a foot plant and then back up." Done in the order
+`add-a-robot` 4b-4c asks: the body's limits and contact set first, every
+keyframe hold-tested for 6 s, then the motion played OPEN LOOP before any
+training. `scripts/probe_figurobot_human_route.py` (`hold`, `prefix`).
+
+**The body.** Knee 0-1.95 rad (112 deg), ankle pitch +/-0.6, shoulder pitch
+to 3.0; real HAND and SHIN collision geoms. It kneels on the bottom of the
+THIGH (`hip_yaw_link`, the link below the hip-yaw joint, i.e. the knee
+cap), not on the shin, except at full knee fold.
+
+| keyframe, held 6 s on its own servos | result |
+|---|---|
+| push-up (hands + toes) | holds, pelvis 0.143 m, chest down |
+| hands and knees | holds, 0.177 m |
+| tall kneel, 5-15 deg forward, toes tucked (ankle +0.5) | holds, 7 of 120 variants (knees + soles) |
+| tall kneel, upright or sitting back | falls FORWARD over the knees (113 of 120) |
+| half-kneel (one foot planted, other knee down) | 2 of 324 variants hold, both deep lunges (front knee 1.95); the rest tip toward the planted foot |
+| prone, hands under shoulders | tips onto its side within 6 s (the prefix pushes after 0.8 s, so the route starts clean) |
+
+**Open loop, phase by phase** (servo ramps, no policy, `dc` envelope):
+
+| phase | open loop | the number |
+|---|---|---|
+| push up from prone | **works** with the hands under the shoulders (shoulder 1.0, elbow 1.2) | 65/216 end chest-up and still face down; with the hands near the head the elbows swing the arm instead of lifting the chest |
+| pull the knees in -> hands and knees | **works** | pelvis 0.14 m on hands + knees |
+| sit back onto the heels -> tall kneel | **fails** | 0/144: the hips only pike up; a 112 deg knee cannot put the hips over the heels (Asimov's 86 deg knee, again) |
+| hands and knees -> plant the left foot | **works** | 35/96: left sole 20-22 cm ahead of the right knee, right hand still down |
+| foot plant -> lunge -> stand | **fails** | 0/384 |
+| foot plant -> four-point crouch (both soles + hands) | **works** | pelvis 0.15 m, upright 0.22 |
+| crouch -> squat, arms forward as a counterweight -> stand | **fails** | 0/216 |
+
+So the prefix push-up -> knees -> foot plant -> crouch is authored and
+reproducible (`human_prefix_crouch.json`, 3.28 s), and the one thing that
+needs feedback is bringing the trunk UP over the feet.
+
+**The planner on that last step** (`mpc_figurobot_route.py`, which gained
+`--ref KEYFRAMES.json` with `ref`/`refup`/`refz`/`reffz`/`refpull` weights,
+and an `arms` posture weight):
+
+* Guided by the whole authored sequence from prone: 0 stands. The first
+  version rolled onto its BACK in its first second and tracked the joints
+  lying face up, because uprightness reads ~0 prone and supine alike; `fz`
+  (the chest's direction) is the fix. The second never pushed up, because my
+  prone keyframe had the hands by the head.
+* Unguided from the foot plant: 4/4 SIT (trunk upright, pelvis 2-8 cm).
+  Guided through a lunge: the trunk reaches upright 0.45 and the front leg
+  collapses.
+* Unguided from the crouch, 6 s: **1 of 3 seeds stands** (flat, for 1.0 s,
+  3.7 s in) and 2 of 3 reach an upright squat on the soles. From seed 2's
+  squat (row 113) a 0.4 s ramp to the default pose stands **4/4 under DR
+  and lands IDLE 4/4**, but the stretch before it is a knock-kneed,
+  one-legged crane with the arms flung out. With `home`/`arms` posture costs:
+  0/4 stand. MPPI mode: 0/4 reach even the squat.
+* Neither the learned floor route (`lat3_dr_floor1008`, a split) nor
+  `fig-lean1` (deep squat, lean <= 0.9) helps: the route's nearest state is
+  1.2 rad of joint error away, and `fig-lean1` handed the robot anywhere
+  from the plant to the crouch stands 0/48.
+
+**`fig-hk1`** (`--task route` on prefix + seed 2's rise,
+`human_route_v1.json`, 3M steps) trains the whole thing as a route; its
+planner targets replayed open loop track the route to 5.1 s and are then cut
+(the replay SITS where the planner piked). Result below when scored.
+Still open: a CLEAN trunk-up from the crouch. That is the one step the
+human route does not have yet, and the one a person does with balance.
