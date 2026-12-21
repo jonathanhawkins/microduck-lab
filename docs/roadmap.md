@@ -23194,6 +23194,7 @@ from those handoff states, finishes into the rest stand:
 |---|---|---|---|---|---|
 | `fig-fin1` (random init, no IDLE pay) | bank v1 | 22/26 | 0/26 (feet 0.21 m) | 3 deg/s | 15 cm |
 | `fig-fin2` (from fin1, `IDLE=1.5`, `HOME`/`NARROW` 150) | bank v1 | 21/26 | **15/26** | 5 deg/s | 21 cm |
+| `fig-fin4` (from fin2, bank v2, + `CLEAN=3,10,8`, `STEP=300,8`) | bank v1 | 19/26 | **19/26**, median 0.5 s to idle | 2 deg/s | 14 cm |
 
 End to end, `fig-nh8` -> `fig-fin2` from route band 0.75-1.0 (24 eps, 12 s):
 **rose 18/24, all 15 still standing ended IDLE, median 1.8-2.4 s from first
@@ -23214,3 +23215,21 @@ slide. Two attempts at real steps:
    the lift or the swing in 10/10 trials — the servos sag under the full
    load of one leg and the CoM leaves the sole. A step needs a balance
    controller this repo does not have yet.
+
+**`fig-fin4` is the one to use.** `STEP=w,min_air` (new) pays a landing
+after >= `min_air` steps of air by the feet gap it closed since lift-off,
+SIGNED so a step out and back sums to zero. End to end from route band
+0.75-1.0 (24 eps, 12 s): `fig-nh8` rose 18/24, **14 still standing, all 14
+IDLE, median 0.5 s from first stand to idle, worst-leg speed median 1
+deg/s**; from band 0.5-0.75 the RISER rises only 4/24 (2 idle). The feet
+come in from 0.43 to 0.09 m in ~1.4 s while the robot straightens — a draw-
+in, not a placed step: a handful of landings now follow 8-10 steps of air
+at 6-8 mm of lift, but most of the gap still closes by sliding (median
+17 cm). `fig-fin3` (same knobs without `STEP`) was stopped at 0.9 M still
+gliding. Render: `runs/_renders/figurobot_fin4_chain.mp4`.
+
+Still open: a real lifted step (the balance controller above), the floor
+(the riser's 0/24 from bands below 0.5 is unchanged — `fig-nh12` at +3 M:
+0/12 in both floor bands, stopped), and wiring the two-policy finish into
+the lab (the finisher runs at filter 0.2, the riser at 0.3, and
+`handoff_policy` has no per-policy filter today).
