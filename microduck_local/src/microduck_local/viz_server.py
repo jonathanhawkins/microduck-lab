@@ -875,6 +875,11 @@ class Duck:
         back. A no-op unless the recipe declares `handoff_filter`."""
         f = getattr(self, "handoff_filter", None)
         env = self.env
+        # An env that ADDS its own feed-forward to the action (the Figurobot
+        # route task adds the planner's servo targets) must be told the
+        # actions are now another policy's, or the two are summed.
+        if hasattr(env, "handed_off"):
+            env.handed_off = bool(handed)
         if f is None or not hasattr(env, "action_filter"):
             return
         if handed:

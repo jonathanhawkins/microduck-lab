@@ -1251,6 +1251,8 @@ ROUTE_CUT_Z = 0.10
 ROUTE_CUT_G = 0.70
 ROUTE_TAIL_STEPS = 50
 ROUTE_START_PROB = 0.25
+#: After a hand-off, the episode runs on this long (the finisher's own 6 s).
+FINISH_S = 8.0
 
 
 class FigurobotRouteEnv(FigurobotGetupEnv):
@@ -1313,6 +1315,14 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._act_clip = max(self._act_clip, float(need) + 2.0)
         self._r0 = 0
         self._res = np.zeros(self.nj, np.float32)
+        self._route_clip = self._act_clip
+        #: Set by whoever hands this robot to ANOTHER policy at the route's
+        #: end (the lab's `Duck`, the scorers): from then on an action is that
+        #: policy's, stepped exactly as `FigurobotGetupEnv` steps one — through
+        #: `action_filter` (the lab swaps in the finisher's), the +/-4 clip,
+        #: command slots zero, no route feed-forward and no route cut. Without
+        #: it the finisher's actions would be ADDED to the planner's targets.
+        self.handed_off = False
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
     def _row(self) -> float:
@@ -1329,7 +1339,9 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self.twist_cmd[:] = 0.0
 
     def _get_obs(self) -> np.ndarray:
-        if hasattr(self, "_rows"):
+        if getattr(self, "handed_off", False):
+            self.twist_cmd[:] = 0.0
+        elif hasattr(self, "_rows"):
             self.twist_cmd[:] = (self._row() / (self._rows - 1), 1.0, 0.0)
         return super()._get_obs()
 
@@ -1344,6 +1356,9 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         mujoco.mj_forward(m, d)
         self._prime_here()
         self._res[:] = 0.0
+        self.handed_off = False
+        self._fin_filt = None
+        self._act_clip = self._route_clip
         self.max_steps = int((self._rows - 1 - i) * TRACK_ROW_STEPS) + self.route_tail
         return 0.0
 
@@ -1367,7 +1382,27 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         terms["stand_tail"] = (0.5 if (self._stood and self._row() >= self._rows - 1) else 0.0)
         return float(sum(terms.values())), terms
 
+    def route_done(self) -> bool:
+        """Standing (flat soles, `standing_report`) with the route's phase at
+        its end: where the route policy hands over."""
+        return self._row() >= self._rows - 1 and bool(self.standing_report()["standing"])
+
+    def _finisher_step(self, action):
+        if self._fin_filt is None:
+            self._act_clip = 4.0
+            self._fin_filt = np.clip(self._delayed_action, -4.0, 4.0).astype(np.float32)
+            self.max_steps = self.step_count + int(FINISH_S / 0.02)
+        a = np.asarray(action, np.float32)
+        self._fin_filt = (self._fin_filt + self.action_filter * (a - self._fin_filt)).astype(np.float32)
+        obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, self._fin_filt)
+        self.trace.append(self._stood)
+        if terminated or truncated:
+            info["getup"] = score_trace(self.trace)
+        return obs, reward, terminated, truncated, info
+
     def step(self, action):
+        if self.handed_off:
+            return self._finisher_step(action)
         a = np.asarray(action, np.float32)
         self._res = (self._res + self.action_filter * (a - self._res)).astype(np.float32)
         ff = (self._ref(self._rf) - self.default_pose) / np.asarray(self.robot.action_scale)

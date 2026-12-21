@@ -111,3 +111,61 @@ FIGUROBOT_GETUP = Behavior(
 )
 
 _register(FIGUROBOT_GETUP)
+
+
+def _figurobot_route_done(env) -> bool:
+    """Hand the ROUTE policy to the finisher when its phase has reached the
+    route's end and it is standing on flat soles (`FigurobotRouteEnv.route_done`)."""
+    done = getattr(env, "route_done", None)
+    return bool(done is not None and done())
+
+
+FIGUROBOT_ROUTE = Behavior(
+    id="figurobot_route",
+    suggest="get up off the floor along the planner's route",
+    emoji="🧗",
+    title="Get up from the floor (Figurobot FR-R1, route)",
+    description="Stand up from lying on the floor, flat-footed, then step the "
+                "feet in to the rest stand.",
+    how_it_learns=(
+        "A planner found a way up from the floor in this physics; replaying its "
+        "commands blind falls over. The robot is told how far along that route "
+        "it is (a clock), gets the planner's commands for that moment, and "
+        "learns only the CORRECTION on top of them. It practises from every "
+        "point of the route, a quarter of the time from the floor, and an "
+        "episode ends the moment it strays from the route. Once it stands, a "
+        "second policy steps its feet in to the rest stand."
+    ),
+    keywords=("get up from the floor", "stand up from the floor", "route", "floor rise"),
+    robot="figurobot",
+    trainer=("-m", "microduck_local.train", "--robot", "figurobot",
+             "--task", "route", "--adaptive-kl", "0.01", "--log-std-init", "-1.0"),
+    terms=(
+        RewardTerm("route_pose", "paid for matching the route's joint angles", 0.5, _env_owned),
+        RewardTerm("route_z", "paid for matching the route's pelvis height", 0.2, _env_owned),
+        RewardTerm("route_up", "paid for matching the route's trunk tilt", 0.3, _env_owned),
+        RewardTerm("stand_tail", "paid for standing at the route's end", 0.5, _env_owned),
+        RewardTerm("residual", "charged for correcting more than it needs",
+                   0.02, _env_owned, is_penalty=True),
+    ),
+    curriculum=(
+        CurriculumStage(
+            "follow the route, then hold the stand", 4_000_000,
+            {"MICRODUCK_FIGUROBOT_FILTER": "0.3",
+             "MICRODUCK_FIGUROBOT_ROUTE":
+                 ".cache/figurobot_routes/lat3_dr_floor1008.json,0.5,120,100"},
+            detail="Rows 0-120 of route 1008 (floor to its first flat stand), "
+                   "then hold that row 2 s. The planner's walk-in after row 120 "
+                   "SLIDES the feet and is left to the finisher."),
+    ),
+    default_steps=4_000_000,
+    episode_s=8.0,
+    success_metric="from the floor (DR + noise + delay, dc): a flat-footed stand "
+                   "still held at the end of the hold; then idle after the finisher",
+    handoff_fn=_figurobot_route_done,
+    handoff_policy="run:fig-fin7",
+    handoff_filter=0.2,
+    handoff_recenter=False,
+)
+
+_register(FIGUROBOT_ROUTE)

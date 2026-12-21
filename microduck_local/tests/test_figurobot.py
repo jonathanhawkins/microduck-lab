@@ -844,3 +844,31 @@ def test_the_ROUTE_task_tells_the_policy_its_phase_and_cuts_when_it_strays():
             break
     assert cut is not None and cut[0] and cut[1] < 150
     assert "route_row" in info and "getup" in info
+
+
+@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+def test_a_HANDED_route_env_steps_the_finishers_action_not_the_planners():
+    """After the hand-off the action is the finisher's: no planner feed-forward
+    added, the +/-4 clip, its filter, command slots zero — and the lab's Duck
+    is what flips it."""
+    import numpy as np
+    from types import SimpleNamespace
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+    from microduck_local.robots import figurobot_walk as W
+    from microduck_local.viz_server import Duck
+    env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, domain_rand=False, obs_noise=False)
+    env.reset(seed=0, options={"family": "mid"})
+    duck = SimpleNamespace(env=env, handoff_filter=0.2)
+    Duck._set_handoff_filter(duck, True)
+    assert env.handed_off and env.action_filter == 0.2
+    for _ in range(200):
+        o, *_ = env.step(np.zeros(env.nj, np.float32))
+    assert np.all(o[slice(*W.OBS_COMMAND)] == 0.0)
+    assert env._act_clip == 4.0
+    # zero action under the finisher eases the servos to the DEFAULT pose
+    tgt = env.data.ctrl[env.ctrl_adr]
+    assert np.abs(tgt - env.default_pose).max() < 0.05
+    Duck._set_handoff_filter(duck, False)
+    assert not env.handed_off and env.action_filter == 0.3
+    env.reset(seed=1)
+    assert not env.handed_off and env._act_clip > 4.0
