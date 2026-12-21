@@ -157,9 +157,11 @@ by `setup.sh`; upstream no longer vendors them).
   before calling anything a step. Charging the riser made it worse; a
   separate FINISHER (`fig-fin4`, `FILTER 0.2`, `SMOOTH`/`IDLE`/`STEP` knobs)
   handed the robot at its FIRST stand ends idle in a median 0.5 s at 1
-  deg/s (14 of 18 rises from band 0.75-1.0). It draws the feet in mostly
-  by sliding, not by lifted steps — Track 15 has why the scripted stepper
-  fell.
+  deg/s (14 of 18 rises from band 0.75-1.0), but by SLIDING the feet in.
+  No pay made it step; ending the episode on slide (`SLIDE_CUT`) did, once
+  `STEP`'s `min_lift` stopped 4 mm scoots counting: `fig-fin7` places the
+  foot with a real 2-4 cm, 0.2 s step in every idle finish (11 of 18). **To
+  forbid a gait, remove it from the task — a charge only re-prices it.**
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen

@@ -23234,7 +23234,32 @@ step pay against a x2.5 slide charge produced no more lifted landings. The
 policy has found that drawing the feet in while straightening is cheaper
 than any single-support phase, and no weight has moved it.
 
-Still open: a real lifted step (the balance controller above), the floor
+**Real steps came from changing the TASK, not the pay.** `SLIDE_CUT=m,grace`
+(new) ENDS the episode once the planted soles have slid `m` metres after the
+first `grace` steps — fin4 under `0.03,10` would be cut 38/40, i.e. sliding is
+no longer a way to finish. `fig-fin6` (fin4 + `SLIDE_CUT=0.05,10`) at 1 M
+found the next loophole within an hour: it closed 0.30 -> 0.06 m in 0.3 s by
+**4 mm scoots** (airborne 4 steps, so not "planted", so not slide).
+`STEP=w,min_air,min_lift` (third value new) then pays only a landing whose
+foot ROSE `min_lift` above its lift-off height, and `CLEAN` touch 15 charges
+the scoots. `fig-fin7` (from fin6's 1 M checkpoint, `STEP=500,8,0.015`,
+`CLEAN=15,10,8`, `SLIDE_CUT=0.05,10`, 4 M):
+
+| | `fig-fin4` | `fig-fin7` |
+|---|---|---|
+| chain band 0.75-1.0: rose / end IDLE | 18 / 14 | 18 / **11** |
+| lifted steps (>= 8 steps air, >= 1 cm) per idle episode | ~0 (lifts 0-8 mm) | **1-2, every one** (0.16-0.26 s air, 1.3-4.0 cm) |
+| sole slide (whole finish) | median 17 cm | 5-10 cm in idle episodes |
+| worst-leg speed | 1 deg/s | 1 deg/s |
+| bank: idle at 6 s | 19/26 | 17/26 |
+
+Rendered (`runs/_renders/figurobot_fin7_step.mp4`): the riser stands wide
+(0.43 m), the finisher draws the trailing foot in, LIFTS the left foot ~2 cm
+for 0.2 s and places it beside the right, and stands still in the rest pose
+(feet 0.03 m, 4-5 deg off) from 0.64 s. The cost is 3 rises fewer ending idle.
+`fig-fin8` continues fin7 under the same knobs to buy them back.
+
+Still open: a cleaner two-step walk-in from the widest stances, the floor
 (the riser's 0/24 from bands below 0.5 is unchanged — `fig-nh12` at +3 M:
 0/12 in both floor bands, stopped), and wiring the two-policy finish into
 the lab (the finisher runs at filter 0.2, the riser at 0.3, and
