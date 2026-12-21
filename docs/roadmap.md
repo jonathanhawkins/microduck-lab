@@ -23083,6 +23083,14 @@ chain, whose root learned a middle split at pelvis 2.5 cm (`fig-tuck1`).
 `LIFT_GATE` (which makes that descent cost what `tuck` and `flat` paid for
 it) moved the parking pose (upright +0.17, gap 0.11) and not the parking.
 `fig-nh10` is the budget test: 12 M steps on band 0.2-0.7 alone.
+**`fig-nh10`: NULL, stopped at 6 M of 12 M.** Six million steps on band
+0.2-0.7 alone, warm-started from `fig-nh8`, scored on its live checkpoint
+(bank v3, 12 eps, unassisted, 6 s): 0.5-0.75 **2 rose, 2 stayed** (`fig-nh8`
+2/1), 0.25-0.5 **0/12**, 0-0.25 **0/12**, zero action 0 on all three.
+Twice the budget `fig-nh8` spent on the whole range bought one stay and
+nothing below 0.5, so budget is not the lever either. What is left of the
+inherited-attractor hypothesis is the test that removes the inheritance:
+`fig-nh11`, random init on bank v3.
 
 Also ruled out this round: a fore-aft `stag` weight, tried first from the
 wrong picture of the route (the route was already fore-aft); and the
