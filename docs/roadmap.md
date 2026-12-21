@@ -23051,3 +23051,40 @@ kinematics on a flat-footed stand). `HOME` (a signed, height-gated leg-pose
 potential) is in the env for a policy that should finish by itself;
 `W_HOME`'s Gaussian kernel reads exp(-5) = 0.007 on these stances, flat where
 it would have to pull.
+
+**A route that HOLDS: give the low phase sideways width (2026-12-21).**
+Measured in the trunk's heading, the head-free route's split is a FRONT
+split: 0.30-0.55 m of the feet's 0.43-0.55 m separation is fore-aft, so the
+trunk comes up over a line one sole WIDE (the paragraphs above have been
+corrected; they first said the opposite). The planner's `lat` weight charges
+a sideways separation under 0.12 m while the pelvis is below 0.22 m. At
+`lat` 3 (on top of `head 6, base 3, stand 2, flat 3, apart 0, headc 2`) the
+routes reach AND hold: **4/8** nominal floor seeds standing at the end
+(head-free: 2/8) and **3/3** on a randomised plant (was 1/3), sideways
+separation 0.20-0.49 m in the low phase, head on the floor on at most 4
+frames of a route that stood. Those 7 routes are `flat_bank_v3.npz` (658
+states).
+
+| run (bank v3, 12 eps, unassisted, 6 s) | change | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | 0.25-0.5 | 0-0.25 |
+|---|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 | 0 |
+| `fig-nh2` (trained on v2) | — | 8 | 2 | 0 | 0 | 0 |
+| `fig-nh7` | band 0.6-1.0, 3 M | 9 | 7 | 1 | 0 | 0 |
+| `fig-nh8` | band 0.35-1.0, 3 M | 9 | **9** | 2 rose, 1 stayed | 0 | 0 |
+| `fig-nh9` | + `LIFT_GATE`, band 0.2-1.0 | 9 | 6 | 1 | 0 | 0 |
+
+The upper half is now solid (9/12 and 9/12). Below 0.5, every one of these
+policies parks low. `fig-nh8` parks in the SAME pose `fig-nh2` and
+`fig-flat9` did on other routes, to the millimetre (pelvis 0.05 m, head
+0.09, upright -0.10, feet 0.52 m apart, mass gap 0.00), and it gets there by
+DESCENDING from higher starts (pelvis 0.16, upright +0.30). A fixed point
+that survives three different banks looks inherited down the warm-start
+chain, whose root learned a middle split at pelvis 2.5 cm (`fig-tuck1`).
+`LIFT_GATE` (which makes that descent cost what `tuck` and `flat` paid for
+it) moved the parking pose (upright +0.17, gap 0.11) and not the parking.
+`fig-nh10` is the budget test: 12 M steps on band 0.2-0.7 alone.
+
+Also ruled out this round: a fore-aft `stag` weight, tried first from the
+wrong picture of the route (the route was already fore-aft); and the
+planner from the frog stands 3/3 on randomised plants, so the move is
+robust with full-state feedback.
