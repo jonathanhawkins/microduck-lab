@@ -173,8 +173,11 @@ by `setup.sh`; upstream no longer vendors them).
   filter, not the plan (unclipped and clocked it rises 5/8); and the
   planner's own walk-in SLIDES the feet, so tracking it teaches the shuffle —
   track to the first stand and let the finisher step. Caveat in the same
-  breath: it is ONE route, from its own lying pose; with the start joints
-  scrambled +/-0.15-0.6 rad it ends idle 5-6/12. **Before concluding a
+  breath: it is ONE route family. Trained on starts scrambled +/-0.4 rad
+  (`fig-rt3`) and with a finisher retrained on THAT riser's stands
+  (`fig-fin11` — behind the new riser the old finisher fell to 1/24), it
+  ends idle 24/24 from the route's pose and 21/24 at +/-0.6 rad, two lifted
+  steps every time. A finisher must be trained on its own riser's stands. **Before concluding a
   learner cannot follow a demonstration, give it the demonstration's CLOCK.**
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,

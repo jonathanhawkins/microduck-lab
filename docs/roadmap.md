@@ -23361,3 +23361,30 @@ unrelated Dec 19 get-up run already held; the trainer overwrote its
 `run.json` and the export its `policy.onnx`. Its weights were restored from
 its own 4.5 M checkpoint and its record says what was lost. Check
 `runs/<name>` is free before every launch; the scratch launchers now refuse.
+
+**Any landing, not just the route's (same day).** `fig-rt3` is `fig-rt2`
++ 2.5 M steps with every floor start scrambled (`ROUTE=...,0.5,120,100,0.4`:
+each joint up to 0.4 rad off the route's lying pose, settled limp 1 s). It
+rises more often, but its stands DRIFTED from the ones `fig-fin10` learned:
+behind `fig-rt3`, `fig-fin10` ends idle **1/24**. A finisher is trained on
+its riser's own stands, so `fig-fin11` is `fig-fin10` + 2.5 M on
+`finish_bank_rt23.npz` (both risers' held stands, 2475 states). Final, 24
+episodes per row, DR + noise + delay, seeds disjoint from both banks:
+
+| start | `fig-rt2` -> `fig-fin10` | **`fig-rt3` -> `fig-fin11`** |
+|---|---|---|
+| the route's lying pose | 21/24 idle | **24/24** |
+| joints scrambled +/-0.15 rad | 6/12 | **24/24** |
+| +/-0.3 rad | 5/12 | **22/24** |
+| +/-0.6 rad | 5/12 | **21/24** |
+
+Every rise ends idle, and every idle finish is exactly **two lifted
+steps** (0.16-0.26 s of air, 21-45 mm of lift), 7 cm of slide in total,
+idle a median 0.48 s after the hand-off, then 2 deg/s. Rendered from a
++/-0.6 start: `runs/_renders/figurobot_floor_to_idle_rt3_fin11.mp4`. Still
+true from the caveats above: one route family (scrambled around one lying
+pose, not a fall from standing in any direction); the phase is a clock and
+the hand-off predicate is privileged; the arms end bent forward and the
+head tosses back during the first step (`idle` reads legs only). The lab's
+`figurobot_route` recipe now trains `fig-rt3`'s stage and hands to
+`run:fig-fin11`.

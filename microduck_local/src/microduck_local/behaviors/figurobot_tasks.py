@@ -153,20 +153,23 @@ FIGUROBOT_ROUTE = Behavior(
             "follow the route, then hold the stand", 4_000_000,
             {"MICRODUCK_FIGUROBOT_FILTER": "0.3",
              "MICRODUCK_FIGUROBOT_ROUTE":
-                 ".cache/figurobot_routes/lat3_dr_floor1008.json,0.5,120,100"},
+                 ".cache/figurobot_routes/lat3_dr_floor1008.json,0.5,120,100,0.4"},
             detail="Rows 0-120 of route 1008 (floor to its first flat stand), "
-                   "then hold that row 2 s. The planner's walk-in after row 120 "
-                   "SLIDES the feet and is left to the finisher."),
+                   "then hold that row 2 s; floor starts land with every joint "
+                   "up to 0.4 rad off the route's (fig-rt3). The planner's walk-in "
+                   "after row 120 SLIDES the feet and is left to the finisher."),
     ),
     default_steps=4_000_000,
     episode_s=8.0,
     success_metric="from the floor (DR + noise + delay, dc): a flat-footed stand "
                    "still held at the end of the hold; then idle after the finisher",
     handoff_fn=_figurobot_route_done,
-    # fig-fin10: fig-fin7 continued on fig-rt2's own held stands. From the
-    # floor the pair ends idle 21/24, each with two lifted steps; fig-fin7
-    # alone finishes 0/12 of these stands.
-    handoff_policy="run:fig-fin10",
+    # fig-fin11: fig-fin7 -> fin10 (fig-rt2's held stands) -> fin11 (+ fig-rt3's,
+    # from scrambled floor starts). With fig-rt3 from the floor every rise
+    # ends idle with two lifted steps: 24/24, and 21/24 with the start joints
+    # scrambled +/-0.6 rad. A finisher is trained on its riser's OWN stands:
+    # fig-fin10 behind fig-rt3 ends idle 1/24.
+    handoff_policy="run:fig-fin11",
     handoff_filter=0.2,
     handoff_recenter=False,
 )
