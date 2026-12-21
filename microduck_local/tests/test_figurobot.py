@@ -647,3 +647,55 @@ def test_clean_stepping_is_OFF_by_default_and_charges_TOUCHDOWNS_only_upright():
         assert on._clean_terms() == (0.0, 0.0)
     finally:
         FE.CLEAN_ABOVE_Z = old
+
+
+def test_smooth_and_idle_are_OFF_by_default_and_IDLE_pays_only_the_rest_stand():
+    """The finisher's two knobs. `smooth` multiplies the joint-velocity and
+    action-rate charges; `idle` pays per step in `standing_report()["idle"]`
+    and nowhere else — a stand with the legs spread earns nothing from it."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    k = knobs_from_environ({"MICRODUCK_FIGUROBOT_SMOOTH": "20,10",
+                            "MICRODUCK_FIGUROBOT_IDLE": "2"})
+    assert k["smooth"] == (20.0, 10.0) and k["idle"] == 2.0
+    assert "idle" not in knobs_from_environ({}) and "smooth" not in knobs_from_environ({})
+    runs = {}
+    for name, kw in {"off": {}, "on": {"idle": 2.0, "smooth": (20.0, 10.0)}}.items():
+        env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, **kw)
+        env.reset(seed=0, options={"tilt_deg": 0.0})
+        for _ in range(100):               # zero action finishes in the rest stand
+            env.step(np.zeros(env.nj, np.float32))
+        assert env.standing_report()["idle"]
+        _, terms = env._compute_reward()
+        runs[name] = terms
+        import microduck_local.robots.figurobot_env as FE
+        old, FE.IDLE_LEG_DEG = FE.IDLE_LEG_DEG, -1.0    # the SAME stand, now not idle
+        try:
+            rep = env.standing_report()
+            assert rep["standing"] and not rep["idle"]
+            assert env._compute_reward()[1]["idle"] == 0.0
+        finally:
+            FE.IDLE_LEG_DEG = old
+    assert runs["off"]["idle"] == 0.0 and runs["on"]["idle"] == 2.0
+
+
+def test_a_landing_after_MIN_AIR_steps_is_a_free_STEP_and_a_hop_is_charged():
+    """`clean=(touch, slide, min_air)`: the stutter is hops, not steps. A sole
+    that was in the air at least `min_air` control steps lands for free; one
+    that left and came back sooner is charged `touch`."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    assert knobs_from_environ({"MICRODUCK_FIGUROBOT_CLEAN": "3,2,8"})["clean"] == (3.0, 2.0, 8.0)
+    env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, clean=(1.0, 0.0, 8))
+    env.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(25):
+        env.step(np.zeros(env.nj, np.float32))
+    assert env.soles_on() == (True, True)
+    env._soles_on, env._air = (False, True), [2, 0]     # left foot: a 3-step hop
+    assert env._clean_terms() == (-1.0, 0.0)
+    env._soles_on, env._air = (False, True), [12, 0]    # left foot: a 13-step STEP
+    assert env._clean_terms() == (0.0, 0.0)
+    old = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, clean=(1.0, 0.0))
+    old.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(25):
+        old.step(np.zeros(old.nj, np.float32))
+    old._soles_on, old._air = (False, True), [12, 0]    # no min_air: every landing
+    assert old._clean_terms() == (-1.0, 0.0)
