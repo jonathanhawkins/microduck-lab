@@ -157,7 +157,7 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_TRACK", "MICRODUCK_FIGUROBOT_LAUNCH",
               "MICRODUCK_FIGUROBOT_FLAT", "MICRODUCK_FIGUROBOT_LIFT_GATE",
               "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE",
-              "MICRODUCK_FIGUROBOT_HOME")
+              "MICRODUCK_FIGUROBOT_HOME", "MICRODUCK_FIGUROBOT_CLEAN")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -224,6 +224,11 @@ def knobs_from_environ(environ=None) -> dict:
         out["max_episode_s"] = float(env[KNOB_PREFIX + "EPISODE"])
     if env.get(KNOB_PREFIX + "HOME"):
         out["home"] = float(env[KNOB_PREFIX + "HOME"])
+    if env.get(KNOB_PREFIX + "CLEAN"):
+        # "touch,slide": the per-touchdown and per-(m/s)-of-skating charges
+        # of the UPRIGHT phase; see `_clean_terms`.
+        t, sl = (float(x) for x in env[KNOB_PREFIX + "CLEAN"].split(","))
+        out["clean"] = (t, sl)
     if env.get(KNOB_PREFIX + "ATTITUDE"):
         v = [float(x) for x in env[KNOB_PREFIX + "ATTITUDE"].split(",")]
         out["attitude"] = v[0] if len(v) == 1 else (v[0], v[1])
@@ -348,6 +353,48 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
                 other += 1
         return other, soles
 
+    def soles_on(self) -> tuple[bool, bool]:
+        """Per foot (left, right): is that SOLE touching the floor."""
+        d, floor = self.data, self._floor_geom
+        on = [False, False]
+        for c in d.contact[:d.ncon]:
+            g = c.geom2 if c.geom1 == floor else c.geom1 if c.geom2 == floor else -1
+            if g < 0 or c.dist > 0.002:
+                continue
+            for k, sid in enumerate(self._sole_list):
+                if g == sid:
+                    on[k] = True
+        return on[0], on[1]
+
+    def _clean_terms(self) -> tuple[float, float]:
+        """`(touchdown charge, skating charge)` for this step, both <= 0.
+
+        The STUTTER (Jonathan, 2026-12-21: "stuttering steps that looks
+        really bad"), measured on `fig-nh8` from band 0.75-1.0: while the
+        POLICY drives the upright phase it makes 5-12 touchdowns in ~1.5 s,
+        almost all after under 0.1 s of air — a ~6 Hz foot chatter — and in
+        3 of 24 episodes it never hands off and chatters 34-106 times; the
+        zero-action finish after the handoff makes 0-1. A clean step costs
+        ONE touchdown; a shuffle pays for every hop. Skating is a planted
+        sole's horizontal speed. Both are gated on the trunk above
+        CLEAN_ABOVE_Z, so the floor phase, which rolls and slides on purpose,
+        is not priced."""
+        on = self.soles_on()
+        prev, self._soles_on = self._soles_on, on
+        if self.clean == (0.0, 0.0):
+            return 0.0, 0.0
+        if self.data.xpos[self.trunk_body_id][2] < CLEAN_ABOVE_Z:
+            return 0.0, 0.0
+        td = sum(1 for a, b in zip(prev, on) if b and not a)
+        sk = 0.0
+        v = np.zeros(6)
+        for k, b in enumerate(self._foot_ids):
+            if on[k]:
+                mujoco.mj_objectVelocity(self.model, self.data,
+                                         mujoco.mjtObj.mjOBJ_BODY, b, v, 0)
+                sk += float(np.hypot(v[3], v[4]))
+        return -self.clean[0] * td, -self.clean[1] * sk
+
     def standing_report(self) -> dict:
         """THE definition of standing on this body. Every scorer calls it."""
         base_z = float(self.data.xpos[self.trunk_body_id][2])
@@ -458,7 +505,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  track_tol: float = 1.0,
                  launch: tuple | None = None, flat: float = 0.0,
                  lift_gate: bool = False, attitude: float | tuple = 0.0,
-                 home: float = 0.0, **kwargs):
+                 home: float = 0.0, clean: tuple = (0.0, 0.0), **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -526,6 +573,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: for the rest of every episode: the policy is off the route in
         #: 0.4 s and a kernel that narrow has no gradient back to it.
         self.track_tol = float(track_tol)
+        #: (per-touchdown, per-m/s-of-skating) charges while the trunk is
+        #: above CLEAN_ABOVE_Z. Off at (0, 0). See `_clean_terms`.
+        self.clean = (float(clean[0]), float(clean[1]))
         self._ref_i = -1
         #: The LAUNCH subgoal, `(steps, base_z, bonus)` or None (off, the
         #: default every other number here was measured under). A spawn
@@ -829,6 +879,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._phi_n = self._phi_narrow()
         self._phi_f = self._phi_flat()
         self._phi_o = self._phi_home()
+        self._soles_on = self.soles_on()
         self._dwell = 0
         self._launch_open = (self.launch is not None
                              and not self._on_feet(rep, self.launch[1]))
@@ -994,6 +1045,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
             terms["joint_vel_penalty"] = -self.W_JOINT_VEL * float(np.mean(qd * qd))
         else:
             terms["stand"] = terms["home"] = terms["joint_vel_penalty"] = 0.0
+        terms["touchdown_penalty"], terms["skate_penalty"] = self._clean_terms()
         da = self.last_action - self.prev_action
         terms["action_rate_penalty"] = -self.W_ACTION_RATE * float(np.mean(da * da))
         terms["over_clip_penalty"] = -self.W_OVER_CLIP * float(np.mean(np.square(
@@ -1059,6 +1111,8 @@ TUCK_GAP_M = 0.30
 
 #: `_track_term`: one bank row per this many control steps (the MPC logs
 #: every 40 ms), and the joint / pelvis-height tolerances.
+#: `_clean_terms`: the trunk height above which stepping is priced.
+CLEAN_ABOVE_Z = 0.20
 TRACK_ROW_STEPS = 2
 TRACK_STD2 = 0.05
 TRACK_Z_STD = 0.04

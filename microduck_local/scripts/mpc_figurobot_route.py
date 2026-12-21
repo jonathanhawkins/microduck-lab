@@ -80,7 +80,7 @@ def pick(cands, costs, nominal=None):
 #: summed). 0 = the original cost, under which every route here "stood" on
 #: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
 _W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0,
-          headc=0.0, home=0.0, lat=0.0)
+          headc=0.0, home=0.0, lat=0.0, slide=0.0, bob=0.0)
 
 #: `lat`: the SIDEWAYS foot separation (across the trunk's heading) the low
 #: phase is asked for, and the pelvis height below which it is asked. Why:
@@ -120,6 +120,71 @@ def off_home(e) -> float:
                               if any(k in n for k in ("hip", "knee", "ankle"))])
     q = e.data.qpos[e.joint_qpos_adr]
     return float(np.mean(np.abs(q - e.default_pose)[e._leg_ix]))
+
+
+#: `slide` / `bob`: the STEPPING QUALITY of the upright phase (trunk above
+#: CLEAN_ABOVE_Z). Measured on `fig-nh8` + the zero-action handoff, the 2/12
+#: episodes that stood went on to make 4 and 55 touchdowns, most of them hops
+#: under 0.1 s, and skated 40-56 cm while narrowing — the stutter Jonathan
+#: saw. `slide` charges a planted foot's horizontal speed (m/s), `bob` any
+#: foot's vertical speed: one deliberate step costs one lift and one place,
+#: a shuffle pays for every hop.
+CLEAN_ABOVE_Z = 0.20
+
+
+def _foot_sets(e):
+    if not hasattr(e, "_foot_sets"):
+        m = e.model
+        sets = []
+        for b in e._foot_ids:
+            out = {b}
+            for i in range(m.nbody):
+                p = i
+                while p and p not in out:
+                    p = m.body_parentid[p]
+                if p in out:
+                    out.add(i)
+            sets.append(out)
+        e._foot_sets = sets
+    return e._foot_sets
+
+
+def foot_contacts(e) -> list[bool]:
+    """Per foot: does any geom of that foot's subtree touch the floor."""
+    m, d, fl = e.model, e.data, e._floor_geom
+    hit = [False, False]
+    for c in d.contact[:d.ncon]:
+        g = c.geom2 if c.geom1 == fl else c.geom1 if c.geom2 == fl else -1
+        if g < 0:
+            continue
+        b = m.geom_bodyid[g]
+        for k, fs in enumerate(_foot_sets(e)):
+            if b in fs:
+                hit[k] = True
+    return hit
+
+
+def foot_vel(e) -> list[np.ndarray]:
+    """Per foot: world-frame linear velocity of the foot body, m/s."""
+    out = []
+    for b in e._foot_ids:
+        v = np.zeros(6)
+        mujoco.mj_objectVelocity(e.model, e.data, mujoco.mjtObj.mjOBJ_BODY, b, v, 0)
+        out.append(v[3:].copy())
+    return out
+
+
+def step_cost(e) -> float:
+    if not (_W["slide"] or _W["bob"]):
+        return 0.0
+    if e.data.xpos[e.trunk_body_id][2] < CLEAN_ABOVE_Z:
+        return 0.0
+    c = 0.0
+    for on, v in zip(foot_contacts(e), foot_vel(e)):
+        if on:
+            c += _W["slide"] * float(np.hypot(v[0], v[1]))
+        c += _W["bob"] * abs(float(v[2]))
+    return c
 
 
 def head_touch(e) -> bool:
@@ -171,6 +236,7 @@ def cost(e) -> tuple[float, bool]:
          + _W["home"] * off_home(e)
          + (_W["lat"] * max(LAT_M - lateral(e), 0.0) / LAT_M
             if _W["lat"] and e.data.xpos[e.trunk_body_id][2] < LAT_BELOW_Z else 0.0)
+         + step_cost(e)
          - _W["stand"] * r["standing"])
     return c, bool(r["standing"])
 
@@ -250,7 +316,9 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
                             up=r["upright"], load=real.sole_load(),
                             apart=real.feet_apart(), gap=real.tuck_gap(),
                             headc=head_touch(real), home=off_home(real),
-                            stag=fore_aft(real), lat=lateral(real)))
+                            stag=fore_aft(real), lat=lateral(real),
+                            feet_on=foot_contacts(real),
+                            feet_xy=[real.data.xpos[b][:2].tolist() for b in real._foot_ids]))
             if step % 10 == 0:
                 print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
                       f"head {r['head_z']:.2f} up {r['upright']:+.2f} "

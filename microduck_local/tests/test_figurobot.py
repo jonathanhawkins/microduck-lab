@@ -619,3 +619,31 @@ def test_track_tol_defaults_to_the_old_kernel_and_WIDENS_it_when_set():
     env.track_tol = 3.0
     wide = env._track_term()
     assert wide > narrow
+
+
+def test_clean_stepping_is_OFF_by_default_and_charges_TOUCHDOWNS_only_upright():
+    """`clean` prices the stutter: a touchdown per sole that lands, gated on
+    the trunk above CLEAN_ABOVE_Z so the floor phase is never charged."""
+    from microduck_local.robots.figurobot_env import (CLEAN_ABOVE_Z,
+                                                      FigurobotGetupEnv, knobs_from_environ)
+    assert knobs_from_environ({"MICRODUCK_FIGUROBOT_CLEAN": "3,2"})["clean"] == (3.0, 2.0)
+    off = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    off.reset(seed=0, options={"tilt_deg": 0.0})
+    off._soles_on = (False, False)
+    assert off._clean_terms() == (0.0, 0.0)
+    on = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, clean=(1.0, 0.0))
+    on.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(25):                    # settle onto the soles
+        on.step(np.zeros(on.nj, np.float32))
+    assert on.data.xpos[on.trunk_body_id][2] > CLEAN_ABOVE_Z
+    assert on.soles_on() == (True, True)
+    on._soles_on = (False, False)          # both soles "just landed"
+    assert on._clean_terms() == (-2.0, 0.0)
+    assert on._clean_terms() == (0.0, 0.0)  # still planted: no new touchdown
+    import microduck_local.robots.figurobot_env as FE
+    old, FE.CLEAN_ABOVE_Z = FE.CLEAN_ABOVE_Z, 1.0   # trunk now "below" the gate
+    try:
+        on._soles_on = (False, False)
+        assert on._clean_terms() == (0.0, 0.0)
+    finally:
+        FE.CLEAN_ABOVE_Z = old

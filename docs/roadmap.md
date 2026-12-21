@@ -23129,3 +23129,32 @@ Also ruled out this round: a fore-aft `stag` weight, tried first from the
 wrong picture of the route (the route was already fore-aft); and the
 planner from the frog stands 3/3 on randomised plants, so the move is
 robust with full-state feedback.
+
+### The stutter (2026-12-21)
+
+Jonathan: *"cleanly stand up and go back to the idle position ... not
+stuttering steps that looks really bad."* Measured on `fig-nh8` + the
+zero-action handoff (feet <= 0.20 m), band 0.75-1.0, 24 eps, 10 s, every
+touchdown of each SOLE counted from the moment it first stands:
+
+| phase | time | touchdowns | of them after < 0.1 s of air | sole slide |
+|---|---|---|---|---|
+| policy, upright, before the handoff | 0.6-1.7 s | 5-12 | **all** | 10-27 cm |
+| policy, never hands off (3/24) | 9-10 s | 34-106 | 29-89 | 21-49 cm |
+| zero action after the handoff | 8-9 s | 0-1 | 0-1 | ~11 cm |
+
+**The stutter is the POLICY**, a ~6 Hz foot chatter while it is upright; the
+handoff is quiet (but slow: 5-7 s to `idle`, a creep, not a step). Nothing
+in the economy priced it: every upright term pays a POSE (`stand`, `home`,
+`flat`) and a hop that lands back in the same pose costs nothing.
+`_clean_terms` (knob `CLEAN=touch,slide`, off by default) charges each sole
+touchdown and each m/s of a planted sole's horizontal speed, gated on the
+trunk above 0.20 m so the floor phase is never priced. Unweighted on
+`fig-nh8`'s own 6 s rollouts: 10.2 touchdowns and 17.4 (m/s)·steps of
+skating per episode, against zero action's 2.9 and 6.3.
+
+The planner does not step either: given `home 8` from three routes' first
+stands, it narrows by SKATING (11-30 cm of slide, 0-7 touchdowns) and with
+`slide 3, bob 2` added (`mpc_figurobot_route.py`) still skates and never
+lifts a foot to place it in 4 s — a 0.6 s horizon does not see a step pay.
+`fig-clean1`: from `fig-nh8`, bank v3 band 0.5-1.0, `CLEAN=3,2`, `HOME=50`.
