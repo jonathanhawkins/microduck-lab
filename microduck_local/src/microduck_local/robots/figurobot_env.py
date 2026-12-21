@@ -203,7 +203,10 @@ def knobs_from_environ(environ=None) -> dict:
         out["state_range"] = (float(v[1]), float(v[2]))
         out["state_bank"] = str(v[3])
     if env.get(KNOB_PREFIX + "TRACK"):
-        out["track"] = float(env[KNOB_PREFIX + "TRACK"])
+        w, *tol = env[KNOB_PREFIX + "TRACK"].split(",")
+        out["track"] = float(w)
+        if tol:   # "w,tol": widen the kernel by tol (std x tol)
+            out["track_tol"] = float(tol[0])
     if env.get(KNOB_PREFIX + "LAUNCH"):
         v = env[KNOB_PREFIX + "LAUNCH"].split(",")
         if len(v) < 3:
@@ -452,6 +455,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  load: float = 0.0, narrow: float = 0.0,
                  state_prob: float = 0.0, state_range: tuple[float, float] = (0.0, 1.0),
                  state_bank: str | None = None, track: float = 0.0,
+                 track_tol: float = 1.0,
                  launch: tuple | None = None, flat: float = 0.0,
                  lift_gate: bool = False, attitude: float | tuple = 0.0,
                  home: float = 0.0, **kwargs):
@@ -516,6 +520,12 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         #: Per-step weight of tracking the bank ROUTE a spawn came from
         #: (0 = off); see `_track_term`.
         self.track = float(track)
+        #: Multiplies both tracking kernel widths. At 1.0 (the default) the
+        #: kernel is 0.05 rad^2 / 4 cm, and MEASURED on `fig-nh8` from the
+        #: floor it pays only for the first ~20 steps and then exactly 0.000
+        #: for the rest of every episode: the policy is off the route in
+        #: 0.4 s and a kernel that narrow has no gradient back to it.
+        self.track_tol = float(track_tol)
         self._ref_i = -1
         #: The LAUNCH subgoal, `(steps, base_z, bonus)` or None (off, the
         #: default every other number here was measured under). A spawn
@@ -888,8 +898,9 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         j = self.joint_qpos_adr
         e = self.data.qpos[j] - ref[j]
         dz = self.data.qpos[self._root_qpos + 2] - ref[self._root_qpos + 2]
-        return self.track * float(np.exp(-np.mean(e * e) / TRACK_STD2)
-                                  * np.exp(-(dz / TRACK_Z_STD) ** 2))
+        t = self.track_tol
+        return self.track * float(np.exp(-np.mean(e * e) / (TRACK_STD2 * t * t))
+                                  * np.exp(-(dz / (TRACK_Z_STD * t)) ** 2))
 
     def feet_apart(self) -> float:
         """Horizontal distance between the two ankles, m (0.07 in the

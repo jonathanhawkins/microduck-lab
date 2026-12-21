@@ -23092,6 +23092,39 @@ nothing below 0.5, so budget is not the lever either. What is left of the
 inherited-attractor hypothesis is the test that removes the inheritance:
 `fig-nh11`, random init on bank v3.
 
+**`fig-nh11`: the attractor is NOT inherited — stopped at 4.2 M.** From
+random init on bank v3, all bands: at ~2 M steps it already lies in the
+same split from the floor (feet 0.54 m apart, pelvis 0.05 m, render
+`figurobot_nh11_2M_floor`), and at 4 M it is 0/12 in EVERY band, the top one
+included. A policy with no ancestry finds the split, so the economy pays
+for it. The audit (`env.reward_sums`, bank v3, 12 eps, 6 s) says how:
+
+| floor band 0-0.25 | tuck | flat | track | total |
+|---|---|---|---|---|
+| zero action | -33 | -92 | 20 | -105 |
+| `fig-nh8` (parks in the split) | **+60** | **+57** | 21 | **+133** |
+
+The split maxes both signed potentials ON THE FLOOR — mass over the feet,
+soles level — and `track`, the term that is supposed to pull along the
+route, pays the SAME 20 to the split and to zero action. Profiled per step,
+it pays ~2 for the first ~20 steps and **0.000 after that, every episode**:
+the policy is off the route within 0.4 s and a 0.05 rad^2 / 4 cm kernel
+has no gradient back to it. The only term that knew where the route went
+was dead for 93 % of every episode. `track_tol` (knob `TRACK=w,tol`)
+widens it; priced on the same rollouts as a fraction of the ideal while the
+route is live:
+
+| | tol 1 | tol 3 | tol 5 |
+|---|---|---|---|
+| zero action, floor | 0.03 | 0.21 | 0.52 |
+| `fig-nh8` split, floor | 0.03 | 0.15 | 0.40 |
+| following the route | 1.00 | 1.00 | 1.00 |
+
+At tol 3 and weight 8 following the route is worth ~1400 an episode more
+than the split, against the split's 116 from tuck + flat (most of which
+`LIFT_GATE` removes on the floor). `fig-nh12`: from `fig-nh8`, bank v3 band
+0-1.0, `TRACK=8,3`, `LIFT_GATE`, 6 M steps.
+
 Also ruled out this round: a fore-aft `stag` weight, tried first from the
 wrong picture of the route (the route was already fore-aft); and the
 planner from the frog stands 3/3 on randomised plants, so the move is

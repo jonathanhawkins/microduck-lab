@@ -594,3 +594,28 @@ def test_home_pose_is_OFF_by_default_SIGNED_and_worth_NOTHING_on_the_floor():
     on.reset(seed=0)
     # lying down the gate is ~0, so the potential is ~0 whatever the legs do
     assert on._phi_home() < 0.25
+
+
+def test_track_tol_defaults_to_the_old_kernel_and_WIDENS_it_when_set():
+    """`track_tol` 1 is the kernel every earlier run trained under; > 1 must
+    pay MORE for the same off-route state (the 0.05 rad^2 kernel pays 0.000
+    after ~20 steps on `fig-nh8` from the floor). The knob parses as "w,tol"."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    one = knobs_from_environ({"MICRODUCK_FIGUROBOT_TRACK": "4"})
+    assert one["track"] == 4.0 and "track_tol" not in one
+    two = knobs_from_environ({"MICRODUCK_FIGUROBOT_TRACK": "8,3"})
+    assert two["track"] == 8.0 and two["track_tol"] == 3.0
+    from pathlib import Path
+    bank = Path(__file__).resolve().parents[1] / ".cache/figurobot_routes/flat_bank_v3.npz"
+    if not bank.is_file():
+        pytest.skip("route bank not built here")
+    env = FigurobotGetupEnv(seed=0, state_prob=1.0, state_range=(0.0, 0.25),
+                            state_bank=str(bank), track=1.0)
+    assert env.track_tol == 1.0
+    env.reset(seed=1)
+    for _ in range(30):
+        env.step(np.zeros(env.nj, np.float32))
+    narrow = env._track_term()
+    env.track_tol = 3.0
+    wide = env._track_term()
+    assert wide > narrow
