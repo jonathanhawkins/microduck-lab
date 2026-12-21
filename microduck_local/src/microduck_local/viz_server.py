@@ -3758,9 +3758,8 @@ def showcase_env_kwargs(path: str | None) -> dict | None:
     this policy; callers then treat the flag as a plain assign."""
     if not path:
         return None
-    bj = Path(path).parent / "behavior.json"
     try:
-        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+        b = _behavior_of_run(path)
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     if not b.curriculum:
@@ -3921,9 +3920,8 @@ def handoff_for(path: str | None):
     pose and holds. Returns (infer, label) or None."""
     if not path:
         return None
-    bj = Path(path).parent / "behavior.json"
     try:
-        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+        b = _behavior_of_run(path)
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     if not b.curriculum:
@@ -3944,14 +3942,48 @@ def handoff_for(path: str | None):
         return None
 
 
+def _behavior_of_run(path: str) -> "behaviors_mod.Behavior":
+    """The RECIPE behind a policy file: its run's `behavior.json`, or — for a
+    `train-walk --robot <body> --task <task>` run, which writes none — the one
+    behavior registered for that body whose env is that task. KeyError when
+    neither names one.
+
+    The fallback exists because the Figurobot get-up is trained as a TASK run
+    and its finish (`handoff_policy="run:fig-fin7"`, under the finisher's own
+    filter) is declared on the BEHAVIOR: with only `behavior.json` consulted,
+    the lab seated the riser alone and it never handed off. Writing a
+    `behavior.json` into the run is NOT the fix — `env_kwargs_for_policy_path`
+    then previews the RECIPE's env (floor starts, filter 0.1) instead of the
+    one the run trained in (filter 0.3, its state bank).
+    """
+    run = Path(path).parent
+    try:
+        return behaviors_mod.BEHAVIORS[
+            json.loads((run / "behavior.json").read_text()).get("behavior")]
+    except (OSError, KeyError, json.JSONDecodeError):
+        pass
+    try:
+        rj = json.loads((run / "run.json").read_text())
+    except (OSError, ValueError):
+        raise KeyError(path) from None
+    robot, task = (rj.get("robot") or "microduck"), rj.get("task")
+    if robot == "microduck" or not task:
+        raise KeyError(path)
+    hits = [b for b in behaviors_mod.BEHAVIORS.values()
+            if getattr(b, "robot", "microduck") == robot
+            and env_kwargs_for_behavior(b).get("task") == task]
+    if len(hits) != 1:            # none, or ambiguous: never guess a recipe
+        raise KeyError(path)
+    return hits[0]
+
+
 def handoff_recenter_for(path: str | None):
     """The recipe's `handoff_recenter` flag, resolved off the RUN. See
     `Duck._recenter_wz` for why reading it off `env.behavior` was wrong."""
     if not path:
         return None
     try:
-        bj = Path(path).parent / "behavior.json"
-        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+        b = _behavior_of_run(path)
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     return bool(getattr(b, "handoff_recenter", True))
@@ -3963,8 +3995,7 @@ def handoff_filter_for(path: str | None):
     if not path:
         return None
     try:
-        bj = Path(path).parent / "behavior.json"
-        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+        b = _behavior_of_run(path)
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     return getattr(b, "handoff_filter", None)
@@ -3979,8 +4010,7 @@ def handoff_fn_for(path: str | None):
     if not path:
         return None
     try:
-        bj = Path(path).parent / "behavior.json"
-        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+        b = _behavior_of_run(path)
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     return getattr(b, "handoff_fn", None)

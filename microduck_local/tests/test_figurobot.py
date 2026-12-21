@@ -782,3 +782,30 @@ def test_the_lab_hands_the_riser_to_the_FINISHER_under_ITS_filter():
     none = SimpleNamespace(env=SimpleNamespace(action_filter=0.3), handoff_filter=None)
     Duck._set_handoff_filter(none, True)
     assert none.env.action_filter == 0.3
+
+
+def test_a_TASK_run_of_the_getup_resolves_its_recipe_and_its_finish(tmp_path):
+    """`train-walk --robot figurobot --task getup` writes run.json, never
+    behavior.json — and the lab looked only at the latter, so the riser was
+    seated without its finisher. It must resolve the recipe from run.json,
+    and replay the riser's own filter and starts rather than the recipe's."""
+    import json
+    from microduck_local import viz_server as vs
+    from microduck_local.run_record import REPLAY_KWARGS
+    run = tmp_path / "fig-x"
+    run.mkdir()
+    (run / "run.json").write_text(json.dumps({
+        "robot": "figurobot", "task": "getup",
+        "env_kwargs": {"action_filter": 0.3, "state_prob": 0.8, "domain_rand": True}}))
+    p = str(run / "policy.onnx")
+    assert vs.handoff_filter_for(p) == 0.2
+    assert vs.handoff_fn_for(p) is not None
+    assert vs.handoff_recenter_for(p) is False
+    kw = vs.env_kwargs_for_policy_path(p)
+    assert kw["action_filter"] == 0.3 and kw["state_prob"] == 0.8
+    assert "domain_rand" not in kw and "action_filter" in REPLAY_KWARGS
+    # never GUESS: a duck walk run, or a task no behavior owns, has no recipe
+    (run / "run.json").write_text(json.dumps({"robot": "figurobot", "task": "walk"}))
+    assert vs.handoff_filter_for(p) is None
+    (run / "run.json").write_text(json.dumps({"robot": "microduck", "task": "getup"}))
+    assert vs.handoff_filter_for(p) is None

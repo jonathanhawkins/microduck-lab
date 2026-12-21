@@ -23266,8 +23266,32 @@ continuation spent that freedom. `fig-fin7` holds an upright stand for all
 12 s and stays the pick; the next finisher wants the whole-body pose in
 `home`/`idle`.
 
-Still open: a cleaner two-step walk-in from the widest stances, the floor
-(the riser's 0/24 from bands below 0.5 is unchanged — `fig-nh12` at +3 M:
-0/12 in both floor bands, stopped), and wiring the two-policy finish into
-the lab (the finisher runs at filter 0.2, the riser at 0.3, and
-`handoff_policy` has no per-policy filter today).
+**From the floor, via the planner (2026-12-21).** No learned policy rises from
+the floor, but the sampling planner's 7 flat-foot `lat3` routes
+(`flat_bank_v3`) do — closed loop. Replaying their servo targets open loop
+stands **0/7**, so the route is the planner, not a trajectory. Handing the
+planner's end state to the finisher: `fig-fin7` **8/28** idle (7 routes x 4
+seeds); `fig-fin9` (fin7 + 3 M on `finish_bank_v3`, i.e. v2 plus each route's
+last 6 states x6) **9/28** — routes 1001 and 1008 **4/4**, 1005 1/4, the
+other four take 3-6 steps from a 0.4-0.5 m straddle and fall. fin9 on the
+original bank: 19/26 idle, slide 6.7 cm, 2 deg/s. Rendered
+(`runs/_renders/figurobot_floor_to_idle.mp4`): planner from the floor to a
+0.44 m straddle, then fin9 takes ONE lifted step and holds the rest stand
+(feet 0.03 m, 4 deg off) from 0.46 s — but with the same slight lean and an
+arm held forward as fin8, which `idle` cannot see. fin7 stays the lab's
+handoff.
+
+Still open: a learned floor rise (the riser's 0/24 from bands below 0.5 is
+unchanged — `fig-nh12` at +3 M: 0/12 in both floor bands, stopped); a clean
+walk-in from the widest (0.4 m+) stances; arms and trunk in `home`/`idle`.
+The two-policy finish IS wired into the lab: `figurobot_getup` hands to
+`run:fig-fin7` at the first stand under `handoff_filter=0.2`
+(`Duck._set_handoff_filter`) — and, since 2026-12-21, it RESOLVES for the
+riser: `fig-nh8` is a `train-walk` task run with no `behavior.json`, so every
+lab lookup returned None and the stage seated the riser alone. The lookups now
+fall back to `run.json`'s (robot, task) (`viz_server._behavior_of_run`), and
+`REPLAY_KWARGS` carries Figurobot's `action_filter` and start knobs (the stage
+had been running the riser at the env's default filter, from the floor).
+Driving the lab's own `Duck` for 16 seeds from the riser's training starts: 4
+reach a first stand, every one is handed to `fig-fin7` with the filter
+switched 0.3 -> 0.2, and 3 of the 4 end in the idle stand.

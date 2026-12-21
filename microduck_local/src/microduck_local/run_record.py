@@ -117,6 +117,12 @@ REPLAY_KWARGS = (
     # MOSS / MARS rungs and variants
     "pick_rung", "approach_rung", "stow_rung", "prop", "arm_camera_mount",
     "base_lock", "publish_size", "publish_attitude",
+    # FIGUROBOT, added 2026-12-21. `action_filter` is the DYNAMICS (the riser
+    # trained at 0.3 and jitters 18 deg/s behind any other), and the rest are
+    # the reset distribution: without them the lab started `fig-nh8` from the
+    # env's default floor spawns, which no Figurobot policy rises from.
+    "action_filter", "tilt_range", "crouch_prob", "crouch_tilt",
+    "crouch_knee", "state_prob", "state_range", "state_bank",
 )
 
 
