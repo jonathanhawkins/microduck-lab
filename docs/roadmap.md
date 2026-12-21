@@ -23006,3 +23006,43 @@ thousands of envs, and this box runs 16), a planner route that avoids the
 one-sole-deep balance, for example a staggered stance with one foot ahead,
 which gives the mass a fore-aft support it can sit over, and a policy that
 sees a short history (the Asimov's get-up needed 5 frames).
+
+**Two more levers ruled out for the low half.** (1) The planner from the
+route's frog on 3 RANDOMISED plants stands 3/3 within 3.6 s, so the move is
+robust given full-state feedback. (2) `fig-nh6`, exploration noise capped at
+std 0.30 (`--log-std-max -1.2`, half the trainer's cap; KL held 0.012), band
+0-0.6 from `fig-nh2`: 1 / 5 / 3 / 0 / 0. Noise is not it. (An open-loop
+replay of the planner's targets from the frog failed even noise-free, so it
+says nothing about noise; and the planner's targets exceed the env's ±4
+action clip MORE often in the top bands, 27 %, than the low ones, 22 %, so the
+clip is not it either.)
+
+**The get-up must END in the rest stand (Jonathan, 2026-12-20).** "Back into
+its default rest stand position, not all with its legs spread out."
+`standing_report` now carries `idle` BESIDE `standing`: standing, feet within
+0.10 m (the stance is 0.07), leg joints within 5 deg of the default pose on
+average. Measured:
+
+- Every head-free planner stand ended 0.20-0.36 m wide with the legs 18-36
+  deg off. ZERO ACTION (which commands the default pose) finishes the job
+  from a 0.20 m stand (feet 0.08 m, 0.9 deg off) and TOPPLES sideways from
+  0.29-0.36 m at every filter tried (0.3, 0.1, 0.05, 0.02); slower is not
+  better, because the pull-in is passive. The narrowing has to be active.
+- The planner's new `home` weight (mean leg-joint distance from the default
+  pose) walks a 0.36 m stand in to 0.16 m over 5 s while staying flat and
+  up; zero action from there ends at feet **0.07 m, 0.8 deg off**, on both
+  plants.
+- The TRAINED policy already narrows by itself, to 0.13-0.14 m with legs 3
+  deg off, but never to idle (0/12). Handing to zero action once standing
+  with feet <= 0.20 m turns EVERY trained stand into an idle one at no cost:
+  `fig-nh2`, bank v2, 10 s, 12 eps: 0.9-1.0 standing 4 / idle 4 (policy
+  alone idle 0), 0.75-0.9 standing 5 / idle 5 (policy alone 0); feet 0.08 m,
+  legs 1 deg off (`runs/_renders/figurobot_nh2_to_idle.mp4`).
+
+That is the Asimov's two-controller architecture again, with the rest pose
+as the second controller, and the handoff predicate reads only what the
+robot senses if `feet_apart` is computed from the joint encoders (it is pure
+kinematics on a flat-footed stand). `HOME` (a signed, height-gated leg-pose
+potential) is in the env for a policy that should finish by itself;
+`W_HOME`'s Gaussian kernel reads exp(-5) = 0.007 on these stances, flat where
+it would have to pull.
