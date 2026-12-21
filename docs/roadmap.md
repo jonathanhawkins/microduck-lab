@@ -23480,6 +23480,13 @@ and an `arms` posture weight):
 **`fig-hk1`** (`--task route` on prefix + seed 2's rise,
 `human_route_v1.json`, 3M steps) trains the whole thing as a route; its
 planner targets replayed open loop track the route to 5.1 s and are then cut
-(the replay SITS where the planner piked). Result below when scored.
+(the replay SITS where the planner piked). **Scored from the floor under DR,
+12 episodes: it learns the human part.** Push-up, hands and knees, foot plant,
+crouch, then a rise to a bent-knee stance on both soles (upright 0.78, pelvis
+0.21 m), 12/12. It is cut by the route's deviation test before the route's
+own stand (rows 132-172 of 184; the stand is row 175): **stands 0/12**, and
+0/12 handed to `fig-fin11`. Handing off at the first soles-only frame with
+upright > 0.6-0.7 (about 4.95 s, mid-rise) to zero action at filter 0.1/0.2,
+or to `fig-fin11`: 0/12 each.
 Still open: a CLEAN trunk-up from the crouch. That is the one step the
 human route does not have yet, and the one a person does with balance.
