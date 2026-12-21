@@ -726,3 +726,21 @@ def test_STEP_pays_a_real_step_by_the_gap_it_closes_and_ignores_a_flicker():
     off._soles_on, off._air = (False, True), [10, 0]
     off._clean_terms()
     assert off._step_gain == 0.0
+
+
+def test_SLIDE_CUT_ends_the_episode_once_the_soles_have_slid_too_far():
+    """`slide_cut=(metres, grace)`: off by default; a quiet stand accrues
+    ~nothing; past the budget the episode terminates."""
+    from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
+    assert knobs_from_environ({"MICRODUCK_FIGUROBOT_SLIDE_CUT": "0.04,25"})["slide_cut"] == (0.04, 25)
+    env = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False, slide_cut=(0.04, 0))
+    env.reset(seed=0, options={"tilt_deg": 0.0})
+    for _ in range(60):
+        _, _, te, _, _ = env.step(np.zeros(env.nj, np.float32))
+    assert not te and env._slid < 0.04
+    env._slid = 0.05
+    assert env.step(np.zeros(env.nj, np.float32))[2]
+    off = FigurobotGetupEnv(seed=0, domain_rand=False, obs_noise=False)
+    off.reset(seed=0, options={"tilt_deg": 0.0})
+    off._slid = 9.0
+    assert not off.step(np.zeros(off.nj, np.float32))[2]

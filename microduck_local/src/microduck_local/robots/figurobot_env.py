@@ -159,7 +159,7 @@ KNOB_NAMES = ("MICRODUCK_FIGUROBOT_TILT", "MICRODUCK_FIGUROBOT_MOTOR",
               "MICRODUCK_FIGUROBOT_ATTITUDE", "MICRODUCK_FIGUROBOT_EPISODE",
               "MICRODUCK_FIGUROBOT_HOME", "MICRODUCK_FIGUROBOT_CLEAN",
               "MICRODUCK_FIGUROBOT_SMOOTH", "MICRODUCK_FIGUROBOT_IDLE",
-              "MICRODUCK_FIGUROBOT_STEP")
+              "MICRODUCK_FIGUROBOT_STEP", "MICRODUCK_FIGUROBOT_SLIDE_CUT")
 KNOBS = tuple(k[len(KNOB_PREFIX):] for k in KNOB_NAMES)
 
 
@@ -248,6 +248,12 @@ def knobs_from_environ(environ=None) -> dict:
         # SIGNED, so a step out and back sums to zero.
         w, a = env[KNOB_PREFIX + "STEP"].split(",")
         out["step"] = (float(w), int(a))
+    if env.get(KNOB_PREFIX + "SLIDE_CUT"):
+        # "metres,grace_steps": end the episode once the planted soles have
+        # slid this far in total after the first grace_steps — sliding is
+        # then not a way to finish, so the feet must be LIFTED to move.
+        m_, g_ = env[KNOB_PREFIX + "SLIDE_CUT"].split(",")
+        out["slide_cut"] = (float(m_), int(g_))
     if env.get(KNOB_PREFIX + "IDLE"):
         # per step in `standing_report()["idle"]` — the rest stand itself,
         # paid while HELD (a potential pays for touching it once).
@@ -408,6 +414,13 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         air_before = list(self._air)
         self._air = [0 if o else a + 1 for o, a in zip(on, self._air)]
         self._step_gain = 0.0
+        if self.slide_cut[0] and self.step_count > self.slide_cut[1]:
+            v = np.zeros(6)
+            for k, b in enumerate(self._foot_ids):
+                if on[k] and prev[k]:
+                    mujoco.mj_objectVelocity(self.model, self.data,
+                                             mujoco.mjtObj.mjOBJ_BODY, b, v, 0)
+                    self._slid += float(np.hypot(v[3], v[4])) * C.CTRL_DT
         if self.step_pay[0]:
             gap = self.feet_apart()
             for k in range(2):
@@ -543,7 +556,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
                  lift_gate: bool = False, attitude: float | tuple = 0.0,
                  home: float = 0.0, clean: tuple = (0.0, 0.0),
                  smooth: tuple = (1.0, 1.0), idle: float = 0.0,
-                 step: tuple = (0.0, 8), **kwargs):
+                 step: tuple = (0.0, 8), slide_cut: tuple = (0.0, 0),
+                 **kwargs):
         kwargs.setdefault("max_episode_s", EPISODE_S)
         kwargs["terminate_on_fall"] = False
         kwargs["height_termination"] = False
@@ -620,6 +634,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self.smooth = (float(smooth[0]), float(smooth[1]))
         self.idle = float(idle)
         self.step_pay = (float(step[0]), int(step[1]))
+        self.slide_cut = (float(slide_cut[0]), int(slide_cut[1]))
+        self._slid = 0.0
         self._gap_at_lift = [0.0, 0.0]
         self._ref_i = -1
         #: The LAUNCH subgoal, `(steps, base_z, bonus)` or None (off, the
@@ -928,6 +944,7 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         self._air = [0, 0]
         self._gap_at_lift = [self.feet_apart()] * 2
         self._step_gain = 0.0
+        self._slid = 0.0
         self._dwell = 0
         self._launch_open = (self.launch is not None
                              and not self._on_feet(rep, self.launch[1]))
@@ -1132,6 +1149,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         obs, reward, terminated, truncated, info = super().step(action)
         if self._launch_open and self.step_count >= self.launch[0]:
             truncated = True
+        if self.slide_cut[0] and self._slid > self.slide_cut[0]:
+            terminated = True
         self.trace.append(self._dwell > 0)
         if terminated or truncated:
             info["getup"] = score_trace(self.trace)
