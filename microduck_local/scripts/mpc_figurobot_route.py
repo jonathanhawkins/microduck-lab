@@ -80,7 +80,33 @@ def pick(cands, costs, nominal=None):
 #: summed). 0 = the original cost, under which every route here "stood" on
 #: the SIDES of its feet (median 99.7 deg) — 0 of 12 stood flat.
 _W = dict(head=3.0, up=2.0, gap=10.0, apart=3.0, base=1.0, stand=0.0, flat=0.0,
-          headc=0.0, home=0.0)
+          headc=0.0, home=0.0, lat=0.0)
+
+#: `lat`: the SIDEWAYS foot separation (across the trunk's heading) the low
+#: phase is asked for, and the pelvis height below which it is asked. Why:
+#: the head-free route pitches its trunk up over a FRONT split — 0.30-0.55 m
+#: of the feet's 0.43-0.55 m separation is fore-aft — so the mass balances
+#: on a line one sole WIDE, and no trained policy has learned that balance.
+#: (A `stag` weight asking for fore-aft separation was tried first, from the
+#: wrong picture of the route; it is kept only as the fore-aft measure.)
+LAT_M, LAT_BELOW_Z = 0.12, 0.22
+
+
+def lateral(e) -> float:
+    """|sideways separation of the feet|, m, across the trunk's heading."""
+    a, b = (e.data.xpos[i][:2] for i in e._foot_ids)
+    return float(np.sqrt(max(np.sum((a - b) ** 2) - fore_aft(e) ** 2, 0.0)))
+
+
+def fore_aft(e) -> float:
+    """|fore-aft separation of the feet|, m, in the trunk's heading."""
+    R = e.data.xmat[e.trunk_body_id].reshape(3, 3)
+    h = R[:, 0].copy(); h[2] = 0.0
+    if np.linalg.norm(h) < 0.3:          # trunk x near vertical: use its z
+        h = R[:, 2].copy(); h[2] = 0.0
+    h /= max(np.linalg.norm(h), 1e-9)
+    a, b = (e.data.xpos[i][:2] for i in e._foot_ids)
+    return float(abs(np.dot(a - b, h[:2])))
 
 
 def off_home(e) -> float:
@@ -143,6 +169,8 @@ def cost(e) -> tuple[float, bool]:
          + _W["flat"] * sum(e.foot_tilt_deg()) / 90.0
          + (_W["headc"] * head_touch(e) if _W["headc"] else 0.0)
          + _W["home"] * off_home(e)
+         + (_W["lat"] * max(LAT_M - lateral(e), 0.0) / LAT_M
+            if _W["lat"] and e.data.xpos[e.trunk_body_id][2] < LAT_BELOW_Z else 0.0)
          - _W["stand"] * r["standing"])
     return c, bool(r["standing"])
 
@@ -221,12 +249,13 @@ def run(seed: int, seconds: float, out: Path, weights: dict, start: str | None,
                             cost=c, standing=st, base=r["base_z"], head=r["head_z"],
                             up=r["upright"], load=real.sole_load(),
                             apart=real.feet_apart(), gap=real.tuck_gap(),
-                            headc=head_touch(real), home=off_home(real)))
+                            headc=head_touch(real), home=off_home(real),
+                            stag=fore_aft(real), lat=lateral(real)))
             if step % 10 == 0:
                 print(f"t {d.time:5.2f} cost {c:6.3f} base {r['base_z']:.3f} "
                       f"head {r['head_z']:.2f} up {r['upright']:+.2f} "
                       f"load {real.sole_load():.2f} apart {real.feet_apart():.2f} "
-                      f"tilt {max(real.foot_tilt_deg()):.0f} home {np.degrees(off_home(real)):.0f}d "
+                      f"tilt {max(real.foot_tilt_deg()):.0f} home {np.degrees(off_home(real)):.0f}d fa {fore_aft(real):.2f} lat {lateral(real):.2f} "
                       f"stand {st} ({time.time() - t0:.0f}s)", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     json.dump(log, open(out, "w"))

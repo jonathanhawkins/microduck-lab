@@ -22976,7 +22976,11 @@ route. Below 0.5 nothing moved. A trace says why, and it is not the economy:
 the policy falls back into the route's OWN frog (pelvis 0.06 m, mass over
 the feet, upright about 0), which is the stage before the split sit, and
 never makes the next move: trunk upright, mass held over a line between two
-feet half a metre apart, whose fore-aft depth is about one sole. With DR,
+feet half a metre apart, a line about one sole WIDE. (Corrected the same day:
+this first said the line ran side to side with a fore-aft depth of one sole.
+Measured in the trunk's heading, 0.30-0.55 m of the 0.43-0.55 m between the
+feet is FORE-AFT — a lunge-like front split, one foot ahead — so the narrow
+direction is SIDEWAYS.) With DR,
 noise and delay all OFF it is still 0/12, so the skill is missing, not
 robustness. `LIFT_GATE` (scale `tuck` and `flat` by pelvis height) was built
 for the frog on the v1 bank; `fig-flat10` was stopped at about 2 M of 4 M to
@@ -22993,7 +22997,7 @@ horizon (`EPISODE` knob, `score_figurobot_getup.py --episode-s`) changed no
 band, so time was not what cut the low half off.
 
 So: the planner's head-free route exists and is learnable from its upper
-half. Its lower half, the frog-to-sit balance over a one-sole-deep line, is
+half. Its lower half, the frog-to-sit balance over a fore-aft line one sole wide, is
 still done only by the planner.
 
 `fig-nh5` asked the narrowest version: can it learn the low half at all
@@ -23003,8 +23007,9 @@ from 0.25-0.5 and 0/12 from 0-0.25. The scaffold does not make the low
 half learnable at this budget, so the attitude PD is not the lever here.
 What remains untried: many more samples (the official GPU stack runs
 thousands of envs, and this box runs 16), a planner route that avoids the
-one-sole-deep balance, for example a staggered stance with one foot ahead,
-which gives the mass a fore-aft support it can sit over, and a policy that
+one-sole-wide balance (the route is ALREADY staggered, one foot ahead — the
+missing support is SIDEWAYS, so a diagonal stance that also spreads the feet
+laterally), and a policy that
 sees a short history (the Asimov's get-up needed 5 frames).
 
 **Two more levers ruled out for the low half.** (1) The planner from the
