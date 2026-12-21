@@ -23295,3 +23295,69 @@ had been running the riser at the env's default filter, from the floor).
 Driving the lab's own `Duck` for 16 seeds from the riser's training starts: 4
 reach a first stand, every one is handed to `fig-fin7` with the filter
 switched 0.3 -> 0.2, and 3 of the 4 end in the idle stand.
+
+### A LEARNED rise from the floor to the rest stand (2026-12-21)
+
+Jonathan: *"cleanly stand up and go back to the idle position ... putting
+their feet cleanly under them and steps."* Done from the floor, by two
+learned policies, under DR, obs noise and action delay
+(`scripts/score_figurobot_route.py`, 24 episodes from the route's lying pose):
+
+| chain | rose (flat soles) | end standing | end IDLE | per idle finish |
+|---|---|---|---|---|
+| planner's targets, open loop, + `fig-fin7` | 5/8 | 0 | 0 | — |
+| `fig-rt2` alone, 2 s hold | 22/24 | 22 | — | — |
+| `fig-rt2` -> `fig-fin7` | 10/12 | 0 | 0 | — |
+| **`fig-rt2` -> `fig-fin10`** | **22/24** | **21** | **21/24** | **two lifted steps** (0.16-0.28 s air, 22-49 mm), slide 7-9 cm, 2 deg/s, idle 0.5 s after the hand-off |
+
+Rendered: `runs/_renders/figurobot_floor_to_idle_learned.mp4` — lie, split,
+lunge up onto flat soles, the trailing foot lifts and swings in, the other
+follows, rest stand (feet 0.04 m, legs 4 deg off) for the remaining 4.5 s.
+
+**How: the route task (`--task route`, `FigurobotRouteEnv`).** Every
+earlier policy had to work out from 90 floats WHERE on the planner's route
+it was. Here it is told: the route's phase rides in the three command slots
+(a get-up never used them; on a robot it is a clock), the planner's recorded
+servo targets for that phase are the feed-forward, and the policy outputs
+only a residual on top. Episodes start along the route (a quarter at its
+floor row) and are CUT once the robot strays (`ROUTE_CUT_*`), so the split
+that four economies paid for is worth nothing. The open-loop replay above
+was **0/7** before only because it ran the targets through the +/-4 action
+clip and the 0.3 filter; unclipped and on the clock it rises 5/8 and tracks
+the route to row 120 almost exactly (joint mse < 0.002), then topples within
+0.8 s as the planner's walk-in begins — so the residual has to learn
+balance, nothing else.
+
+**Do not track the planner's walk-in.** `fig-rt1` tracked all 200 rows and
+plateaued with 3/8 reaching the end. The planner's rows 105-199 SLIDE the
+feet 0.44 -> 0.29 m with neither sole ever lifting, and end 0.29 m wide — the
+shuffle, not the rest stand. `fig-rt2` tracks rows 0-120 (floor to the first
+flat stand, `ROUTE=...,0.5,120,100`) and then holds that row 2 s; the
+walk-in is the finisher's job. `fig-fin7` and `fig-fin9` finish **0/12**
+of `fig-rt2`'s stands (wider, staggered, different momentum from the
+riser's they trained on), so `fig-fin10` is `fig-fin7` continued for 3 M
+steps, same economy and 0.2 filter, on `finish_bank_rt2.npz` — 1159 states
+of `fig-rt2` standing, from 60 floor rises on seeds disjoint from the
+scoring ones. The finisher's STEP / SLIDE_CUT economy is what makes it place
+the feet rather than slide them.
+
+**Caveats, in the same breath.** (1) It is ONE route: every floor start is
+the route's own lying pose. With the start joints scrambled +/-0.15, 0.3 or
+0.6 rad and settled limp it ends idle **6/12, 5/12, 5/12** (the limp settle
+alone costs nothing: 11/12) — `fig-rt3` trains on scrambled starts. (2) The
+route table (servo targets per 40 ms, 121 rows) ships beside the ONNX and
+the phase is a clock started when the get-up begins; the hand-off reads
+`route_done`, which uses the privileged `standing_report`. (3) `idle`
+checks the LEGS: the arms finish bent behind the back. (4) Nothing here has
+run on an FR-R1.
+
+The lab: `figurobot_route` (behavior) hands at `route_done` to
+`run:fig-fin10` under its 0.2 filter, and `FigurobotRouteEnv.handed_off`
+(set by `Duck._set_handoff_filter`) stops the feed-forward being added to the
+finisher's actions — without it the two are summed.
+
+**Trap hit doing this:** a launch reused the name `fig-route1`, which an
+unrelated Dec 19 get-up run already held; the trainer overwrote its
+`run.json` and the export its `policy.onnx`. Its weights were restored from
+its own 4.5 M checkpoint and its record says what was lost. Check
+`runs/<name>` is free before every launch; the scratch launchers now refuse.

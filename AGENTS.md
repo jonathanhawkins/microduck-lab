@@ -127,13 +127,12 @@ by `setup.sh`; upstream no longer vendors them).
 - **A small one:** Figurobot's FR-R1 (1.36 kg, 27 joints, Apache-2.0,
   fetched at a pinned sha with its LFS meshes verified) — `uv run
   fetch-robot figurobot`. Its 90-obs contract is OURS (no vendor policy is
-  published). It rises from a deep squat and sits up from the floor; it does
-  NOT yet stand up from the floor — Track 15 of `docs/roadmap.md` has the
+  published). It rises from a deep squat, and since 2026-12-21 it STANDS UP
+  FROM THE FLOOR and steps into its rest stand (below) — Track 15 of `docs/roadmap.md` has the
   five faults a light body exposed (exploration noise, PPO's KL, a free
   saturated output, snap-vs-ease, two pose-helper sign bugs) and every route
   off the floor measured so far. The trainer's `--adaptive-kl 0.01` came
-  from this body; it is opt-in. **Whether it can stand up from the floor
-  FLAT-FOOTED is open.** A sampling MPC (`scripts/mpc_figurobot_route.py`)
+  from this body; it is opt-in. A sampling MPC (`scripts/mpc_figurobot_route.py`)
   "stood" from the policy's straddle sit 8 of 18 times — and on 2026-12-20
   Jonathan saw the feet were not flat: 0 of those 12 routes ever stood with
   the soles within 10 deg of level (median 99.7 deg, on the sides of the
@@ -143,8 +142,7 @@ by `setup.sh`; upstream no longer vendors them).
   `is_standing` now requires both soles flat (`FOOT_FLAT_DEG`); the
   squat rises survive it (`fig-lean1` 18/24 vs zero action 15/24). **When
   a success test is a list of contacts, check WHICH PART of the geom is
-  touching** — a contact list cannot tell a sole from its edge. A floor
-  stand is 0/24 for every trained policy.
+  touching** — a contact list cannot tell a sole from its edge.
   **The deliverable ENDS in the rest stand** (Jonathan, 2026-12-20: "not
   all with its legs spread out"): `standing_report()["idle"]` — standing,
   feet <= 0.10 m, legs within 5 deg of the default pose — sits beside
@@ -162,6 +160,22 @@ by `setup.sh`; upstream no longer vendors them).
   `STEP`'s `min_lift` stopped 4 mm scoots counting: `fig-fin7` places the
   foot with a real 2-4 cm, 0.2 s step in every idle finish (11 of 18). **To
   forbid a gait, remove it from the task — a charge only re-prices it.**
+  **From the floor, learned (2026-12-21):** `fig-rt2` (`--task route`)
+  rises flat-footed 22/24 under DR, noise and delay, and handed to
+  `fig-fin10` it ends in the rest stand **21/24**, every idle finish two
+  lifted steps (22-49 mm, 0.16-0.28 s) and 7-9 cm of slide
+  (`scripts/score_figurobot_route.py`). Every learner before it — PPO on the
+  route's states, three DAgger clones — had to infer from 90 floats WHERE on
+  the planner's route it was; the route task TELLS it (the phase rides in
+  the command slots, a clock on the robot), feeds the planner's targets
+  forward and trains only the residual, and cuts the episode once it strays.
+  Two traps: the "0/7 open-loop replay" was the +/-4 action clip and the
+  filter, not the plan (unclipped and clocked it rises 5/8); and the
+  planner's own walk-in SLIDES the feet, so tracking it teaches the shuffle —
+  track to the first stand and let the finisher step. Caveat in the same
+  breath: it is ONE route, from its own lying pose; with the start joints
+  scrambled +/-0.15-0.6 rad it ends idle 5-6/12. **Before concluding a
+  learner cannot follow a demonstration, give it the demonstration's CLOCK.**
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen

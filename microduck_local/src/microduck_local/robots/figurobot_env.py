@@ -273,7 +273,7 @@ def knobs_from_environ(environ=None) -> dict:
     if env.get(KNOB_PREFIX + "LOAD"):
         out["load"] = float(env[KNOB_PREFIX + "LOAD"])
     if env.get(KNOB_PREFIX + "ROUTE"):
-        # "route.json[,residual_scale[,end_row[,tail_steps]]]": the `route` task's reference — one
+        # "route.json[,residual_scale[,end_row[,tail_steps[,jitter]]]]": the `route` task's reference — one
         # planner route, tracked by phase with a residual on its targets.
         v = env[KNOB_PREFIX + "ROUTE"].split(",")
         out["route"] = v[0]
@@ -283,6 +283,8 @@ def knobs_from_environ(environ=None) -> dict:
             out["route_end"] = int(v[2])
         if len(v) > 3:      # ...for this many control steps
             out["route_tail"] = int(v[3])
+        if len(v) > 4:      # floor starts: joints scrambled +/- this (rad), settled limp
+            out["route_jitter"] = float(v[4])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -1280,7 +1282,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
 
     def __init__(self, *args, route: str | None = None,
                  route_residual: float = 0.5, route_end: int | None = None,
-                 route_tail: int = ROUTE_TAIL_STEPS, **kwargs):
+                 route_tail: int = ROUTE_TAIL_STEPS, route_jitter: float = 0.0,
+                 **kwargs):
         kwargs.setdefault("action_filter", 0.3)
         super().__init__(*args, **kwargs)
         if not route:
@@ -1296,6 +1299,13 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             rows = rows[:int(route_end) + 1]
         self.route_end = None if route_end is None else int(route_end)
         self.route_tail = int(route_tail)
+        #: Floor starts land in a DIFFERENT pose: every joint moved up to this
+        #: many radians off the route's first row, then settled limp for 1 s.
+        #: Why: `fig-rt2` + `fig-fin10` end idle 21/24 from the route's own
+        #: lying pose and 5-6/12 once the joints are +/-0.15-0.6 rad off it
+        #: (a limp settle alone costs nothing: 11/12). A fall lands where it
+        #: lands.
+        self.route_jitter = float(route_jitter)
         self.route = str(route)
         self.route_residual = float(route_residual)
         self._rq = np.array([r["qpos"] for r in rows], float)
@@ -1354,6 +1364,12 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         d.qvel[:] = self._rv[i]
         d.qpos[self._root_qpos:self._root_qpos + 2] = 0.0
         mujoco.mj_forward(m, d)
+        if i == 0 and self.route_jitter > 0.0:
+            j = self.joint_qpos_adr
+            d.qpos[j] = np.clip(d.qpos[j] + r.uniform(-self.route_jitter, self.route_jitter, self.nj),
+                                self._jlo, self._jhi)
+            mujoco.mj_forward(m, d)
+            self._settle_limp(1.0)
         self._prime_here()
         self._res[:] = 0.0
         self.handed_off = False

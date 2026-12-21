@@ -163,7 +163,10 @@ FIGUROBOT_ROUTE = Behavior(
     success_metric="from the floor (DR + noise + delay, dc): a flat-footed stand "
                    "still held at the end of the hold; then idle after the finisher",
     handoff_fn=_figurobot_route_done,
-    handoff_policy="run:fig-fin7",
+    # fig-fin10: fig-fin7 continued on fig-rt2's own held stands. From the
+    # floor the pair ends idle 21/24, each with two lifted steps; fig-fin7
+    # alone finishes 0/12 of these stands.
+    handoff_policy="run:fig-fin10",
     handoff_filter=0.2,
     handoff_recenter=False,
 )
