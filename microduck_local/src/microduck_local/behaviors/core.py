@@ -207,6 +207,11 @@ class Behavior:
     handoff_fn: Callable | None = None
     handoff_policy: str | None = None
     handoff_recenter: bool = True
+    # `handoff_filter`: the action filter the handed-to policy was TRAINED
+    # under, applied at the switch and restored on hand-back. The Figurobot
+    # finisher runs at 0.2 behind a 0.3 riser; under 0.3 its legs jitter at
+    # 18 deg/s instead of 1 (Track 15).
+    handoff_filter: float | None = None
 
 
 def resolve_clip_name(behavior: Behavior, clip_name: str | None = None) -> str | None:

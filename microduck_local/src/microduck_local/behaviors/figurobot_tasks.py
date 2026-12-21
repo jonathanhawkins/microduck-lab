@@ -16,6 +16,19 @@ def _env_owned(env):  # noqa: ARG001 — the env owns the reward
     return 0.0
 
 
+def _figurobot_first_stand(env) -> bool:
+    """Hand the riser to the FINISHER the moment it first stands.
+
+    Not at 0.20 m and not once calm: the riser's own upright phase is the
+    stutter (legs at 160-220 deg/s, soles scrubbing 43-75 cm), and the
+    finisher (`fig-fin7`) was trained from exactly these first-stand states.
+    Privileged (`standing_report` reads contacts and trunk height); a robot
+    would need a switch built from its own observation, as the Asimov's is.
+    """
+    rep = getattr(env, "standing_report", None)
+    return bool(rep is not None and rep()["standing"])
+
+
 FIGUROBOT_GETUP = Behavior(
     id="figurobot_getup",
     suggest="get up off the floor",
@@ -88,6 +101,13 @@ FIGUROBOT_GETUP = Behavior(
     success_metric="rises AND is still standing at the buzzer (`score_trace`), "
                    "from flat spawns, noise + DR + delay on, dc envelope, "
                    "behind the 0.1 action EMA it trained with",
+    # The finish (Track 15, "The stutter"): a separate policy steps the feet
+    # under the robot and holds the rest stand at ~1 deg/s. It was trained
+    # behind a 0.2 filter; under the riser's 0.3 it jitters at 18 deg/s.
+    handoff_fn=_figurobot_first_stand,
+    handoff_policy="run:fig-fin7",
+    handoff_filter=0.2,
+    handoff_recenter=False,
 )
 
 _register(FIGUROBOT_GETUP)

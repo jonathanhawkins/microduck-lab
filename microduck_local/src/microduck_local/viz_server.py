@@ -459,6 +459,7 @@ class Duck:
         self.handoff_infer = None
         self.handoff_label = None
         self.handoff_fn = None
+        self.handoff_filter = None
         self.handoff_recenter = None
         self.handed = False
         # Kept: rebuild_env re-seeds the env RNG, and every duck must keep
@@ -736,6 +737,7 @@ class Duck:
         self.handoff_infer = None
         self.handoff_label = None
         self.handoff_fn = None
+        self.handoff_filter = None
         self.handoff_recenter = None
         self._settle = 0
         self._reset_policy_state()
@@ -868,9 +870,24 @@ class Duck:
             return None
         return float(np.clip(-2.0 * err, -0.8, 0.8))
 
+    def _set_handoff_filter(self, handed: bool) -> None:
+        """Swap the env's action filter to the handed-to policy's own, and
+        back. A no-op unless the recipe declares `handoff_filter`."""
+        f = getattr(self, "handoff_filter", None)
+        env = self.env
+        if f is None or not hasattr(env, "action_filter"):
+            return
+        if handed:
+            self._filter_before = env.action_filter
+            env.action_filter = float(f)
+        elif getattr(self, "_filter_before", None) is not None:
+            env.action_filter = self._filter_before
+            self._filter_before = None
+
     def tick(self) -> None:
         if self.handoff_infer is not None and not self.handed and self._handoff_due():
             self.handed = True
+            self._set_handoff_filter(True)
         elif self.handed and self._down_due():
             # HAND BACK. The switch used to be one way, so a robot shoved
             # over stayed down for the rest of the episode even when it could
@@ -879,6 +896,7 @@ class Duck:
             # two way 44 stands / 32 recoveries / 11 of 12 up at the end.
             self.handed = False
             self._down_n = 0
+            self._set_handoff_filter(False)
 
         # handed without a brain to hand off to is the one combination that
         # calls None(obs) and kills the loop; make it unrepresentable here
@@ -2838,6 +2856,7 @@ def restore_ducks(path: Path) -> list[Duck]:
         # and came back None. The handoff then never fired after a restart,
         # silently, while the frame still advertised the handoff policy.
         duck.handoff_fn = handoff_fn_for(run_path) if ho else None
+        duck.handoff_filter = handoff_filter_for(run_path) if ho else None
         duck.handoff_recenter = handoff_recenter_for(run_path) if ho else None
         ducks.append(duck)
     return ducks
@@ -3539,6 +3558,7 @@ def seat_finished_policy(st: "LabState", job: "TrainingJob", duck) -> bool:
     ho = handoff_for(str(final))
     duck.handoff_infer, duck.handoff_label = ho if ho else (None, None)
     duck.handoff_fn = handoff_fn_for(str(final)) if ho else None
+    duck.handoff_filter = handoff_filter_for(str(final)) if ho else None
     duck.handoff_recenter = handoff_recenter_for(str(final)) if ho else None
     duck.handed = False
     return True
@@ -3935,6 +3955,19 @@ def handoff_recenter_for(path: str | None):
     except (OSError, KeyError, json.JSONDecodeError):
         return None
     return bool(getattr(b, "handoff_recenter", True))
+
+
+def handoff_filter_for(path: str | None):
+    """The recipe's `handoff_filter` (the handed-to policy's own action
+    filter), resolved off the RUN like `handoff_fn_for`."""
+    if not path:
+        return None
+    try:
+        bj = Path(path).parent / "behavior.json"
+        b = behaviors_mod.BEHAVIORS[json.loads(bj.read_text()).get("behavior")]
+    except (OSError, KeyError, json.JSONDecodeError):
+        return None
+    return getattr(b, "handoff_filter", None)
 
 
 def handoff_fn_for(path: str | None):
@@ -5653,6 +5686,7 @@ def make_app(ducks: list[Duck], idle_exit_s: float = 0.0):
         ho = handoff_for(path) if skw is not None else None
         duck.handoff_infer, duck.handoff_label = ho if ho else (None, None)
         duck.handoff_fn = handoff_fn_for(path) if ho else None
+        duck.handoff_filter = handoff_filter_for(path) if ho else None
         duck.handoff_recenter = handoff_recenter_for(path) if ho else None
         duck.handed = False
         st.events.append(f"{duck_id} now runs {label}"
@@ -5827,6 +5861,7 @@ def make_app(ducks: list[Duck], idle_exit_s: float = 0.0):
         ho = handoff_for(path) if (skw is not None and handoff) else None
         duck.handoff_infer, duck.handoff_label = ho if ho else (None, None)
         duck.handoff_fn = handoff_fn_for(path) if ho else None
+        duck.handoff_filter = handoff_filter_for(path) if ho else None
         duck.handoff_recenter = handoff_recenter_for(path) if ho else None
         st.ducks.append(duck)
         save_lab_state(st.ducks)

@@ -760,3 +760,25 @@ def test_STEP_min_lift_refuses_a_scoot():
         env._z_at_lift, env._z_peak = [z, 0.0], [peak, 0.0]
         env._clean_terms()
         assert (env._step_gain > 1.0) == pays
+
+
+def test_the_lab_hands_the_riser_to_the_FINISHER_under_ITS_filter():
+    """The get-up declares its finish: first stand -> `run:fig-fin7`, at the
+    0.2 filter it trained behind, restored on hand-back."""
+    from types import SimpleNamespace
+    from microduck_local.behaviors import BEHAVIORS
+    from microduck_local.viz_server import Duck
+    b = BEHAVIORS["figurobot_getup"]
+    assert b.handoff_policy == "run:fig-fin7" and b.handoff_filter == 0.2
+    assert b.handoff_recenter is False
+    assert b.handoff_fn(SimpleNamespace(standing_report=lambda: {"standing": True}))
+    assert not b.handoff_fn(SimpleNamespace(standing_report=lambda: {"standing": False}))
+    assert not b.handoff_fn(SimpleNamespace())          # a body with no report
+    duck = SimpleNamespace(env=SimpleNamespace(action_filter=0.3), handoff_filter=0.2)
+    Duck._set_handoff_filter(duck, True)
+    assert duck.env.action_filter == 0.2
+    Duck._set_handoff_filter(duck, False)
+    assert duck.env.action_filter == 0.3
+    none = SimpleNamespace(env=SimpleNamespace(action_filter=0.3), handoff_filter=None)
+    Duck._set_handoff_filter(none, True)
+    assert none.env.action_filter == 0.3
