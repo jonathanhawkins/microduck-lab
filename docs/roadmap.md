@@ -23257,7 +23257,14 @@ Rendered (`runs/_renders/figurobot_fin7_step.mp4`): the riser stands wide
 (0.43 m), the finisher draws the trailing foot in, LIFTS the left foot ~2 cm
 for 0.2 s and places it beside the right, and stands still in the rest pose
 (feet 0.03 m, 4-5 deg off) from 0.64 s. The cost is 3 rises fewer ending idle.
-`fig-fin8` continues fin7 under the same knobs to buy them back.
+`fig-fin8` (fin7 + 4 M, same knobs): bank 20/26 idle; chain 0.75-1.0 18
+rose / 12 idle, 0.5-0.75 4 rose / 4 idle; every idle finish again takes 1-2
+lifted steps. **But render it**: it settles LEANING with one arm held out
+and the feet 3 cm apart, still `idle` because `idle` and `home` read only the
+LEG joints. Nothing in the economy prices arms or trunk at rest, and a 4 M
+continuation spent that freedom. `fig-fin7` holds an upright stand for all
+12 s and stays the pick; the next finisher wants the whole-body pose in
+`home`/`idle`.
 
 Still open: a cleaner two-step walk-in from the widest stances, the floor
 (the riser's 0/24 from bands below 0.5 is unchanged — `fig-nh12` at +3 M:
