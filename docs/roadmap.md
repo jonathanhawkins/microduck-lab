@@ -23388,3 +23388,30 @@ the hand-off predicate is privileged; the arms end bent forward and the
 head tosses back during the first step (`idle` reads legs only). The lab's
 `figurobot_route` recipe now trains `fig-rt3`'s stage and hands to
 `run:fig-fin11`.
+
+**Arms down: a THIRD controller, not a reward term (2026-12-21).**
+Jonathan: "the arms look really bad of how it kind of comes together at the
+end." `idle` reads the legs only, so the finisher's rest stand held the arms
+**18.3 deg** off their default pose (mean over shoulders, upper-arm yaw,
+elbows and wrists), every episode. Measured first, before training
+anything: from the first `idle` frame, zero action (the default pose, arms
+hanging at the sides) eased in under a 0.1 filter. `standing_report` gains
+`arm_off_deg` and `rest` (= `idle` AND arms within `REST_ARM_DEG` 8 deg)
+BESIDE `idle`, so no published number moves.
+
+| fig-rt3 -> fig-fin11, from the floor, DR + noise + delay | ends idle | ends `rest` (arms down) | arms off default | slide |
+|---|---|---|---|---|
+| finisher to the buzzer (12 eps) | 12/12 | **0/12** | 18.3 deg | 7 cm |
+| + zero action from `idle`, filter 0.1 (24 eps) | 24/24 | **24/24** | **0.8 deg** | 9 cm |
+| same, starts scrambled +/-0.3 rad (24 eps) | 22/24 | 22/24 | 0.8 deg | 9 cm |
+| + zero action, filter 0.03 (12 eps) | 12/12 | 12/12 | 1.0 deg | 9 cm |
+
+It lives in the env (`FigurobotRouteEnv.route_rest`, default
+`REST_FILTER` 0.1): latched on the first `idle` of a handed-off episode,
+released back to the finisher the moment it stops standing, because zero
+action is passive and cannot catch a shove. So the lab, the renders and
+`scripts/score_figurobot_route.py` (`REST=0` turns it off) all get it
+without new plumbing. Cost: about 2 cm more slide while the arms swing
+down (two or three 0-3 mm contact flickers, no new lifted step). The two
+lifted steps are unchanged. `runs/_renders/figurobot_floor_to_rest_arms_down.mp4`.
+Still open: the head tosses back during the first step.

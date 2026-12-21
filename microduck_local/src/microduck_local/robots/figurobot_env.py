@@ -480,11 +480,15 @@ class FigurobotWalkEnv(MicroduckWalkEnv):
         feet, leg_off = self.feet_apart(), self.leg_off_deg()
         # `idle` sits BESIDE `standing`, not inside it, so every number
         # published against `standing` keeps its meaning.
+        idle = bool(standing and feet <= IDLE_FEET_M and leg_off <= IDLE_LEG_DEG)
+        arm_off = self.arm_off_deg()
+        # `rest` sits BESIDE `idle` for the same reason: idle + the arms
+        # hanging in their default pose.
         return {"standing": bool(standing), "base_z": base_z, "head_z": head_z,
                 "upright": up, "other_contacts": other, "sole_contacts": soles,
                 "foot_tilt": tilt, "feet_apart": feet, "leg_off_deg": leg_off,
-                "idle": bool(standing and feet <= IDLE_FEET_M
-                             and leg_off <= IDLE_LEG_DEG)}
+                "idle": idle, "arm_off_deg": arm_off,
+                "rest": bool(idle and arm_off <= REST_ARM_DEG)}
 
 
 def is_standing(base_z: float, head_z: float, upright: float,
@@ -1075,6 +1079,17 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
         q = self.data.qpos[self.joint_qpos_adr]
         return float(np.degrees(np.mean(np.abs(q - self.default_pose)[self._leg_ix])))
 
+    def arm_off_deg(self) -> float:
+        """Mean |q - default| over the ARM joints (shoulders, upper-arm yaw,
+        elbows, wrists), degrees. `idle` never looked at them, which is how
+        a finish with both arms bent forward passed as the rest stand."""
+        if not hasattr(self, "_arm_ix"):
+            self._arm_ix = np.array([i for i, n in enumerate(self._J)
+                                     if any(k in n for k in ("shoulder", "upper_arm",
+                                                             "elbow", "wrist"))])
+        q = self.data.qpos[self.joint_qpos_adr]
+        return float(np.degrees(np.mean(np.abs(q - self.default_pose)[self._arm_ix])))
+
     def _phi_home(self) -> float:
         z = float(self.data.xpos[self.trunk_body_id][2])
         return float(np.clip(1.0 - self.leg_off_deg() / HOME_SPAN_DEG, 0.0, 1.0)
@@ -1192,6 +1207,8 @@ class FigurobotGetupEnv(FigurobotWalkEnv):
 #: stand reaches feet 0.07-0.08 m and 0.8-0.9 deg off, so this is attainable.
 IDLE_FEET_M = 0.10
 IDLE_LEG_DEG = 5.0
+REST_FILTER = 0.1      # the rest stage's ease-in (FigurobotRouteEnv.route_rest)
+REST_ARM_DEG = 8.0     # `rest`: idle AND the arms within this of default
 #: `_phi_home` is 1 at the default pose and 0 this far off it (mean over legs).
 HOME_SPAN_DEG = 60.0
 
@@ -1283,6 +1300,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
     def __init__(self, *args, route: str | None = None,
                  route_residual: float = 0.5, route_end: int | None = None,
                  route_tail: int = ROUTE_TAIL_STEPS, route_jitter: float = 0.0,
+                 route_rest: float = REST_FILTER,
                  **kwargs):
         kwargs.setdefault("action_filter", 0.3)
         super().__init__(*args, **kwargs)
@@ -1333,6 +1351,15 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         #: command slots zero, no route feed-forward and no route cut. Without
         #: it the finisher's actions would be ADDED to the planner's targets.
         self.handed_off = False
+        #: The THIRD controller, after the finisher: once a handed-off robot
+        #: first reaches `idle`, zero action -- the default pose, ARMS DOWN --
+        #: eased in under this filter, while it stays standing. Why: `idle`
+        #: never looked at the arms, and the finisher ends with them bent
+        #: 18.3 deg off (0/12 `rest`); from `idle`, zero action ends 12/12
+        #: `rest` at 0.8 deg with the legs unchanged. The repo's hold lesson
+        #: again -- another controller, not another reward term. 0 = off.
+        self.route_rest = float(route_rest or 0.0)
+        self._resting = False
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
     def _row(self) -> float:
@@ -1373,6 +1400,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._prime_here()
         self._res[:] = 0.0
         self.handed_off = False
+        self._resting = False
         self._fin_filt = None
         self._act_clip = self._route_clip
         self.max_steps = int((self._rows - 1 - i) * TRACK_ROW_STEPS) + self.route_tail
@@ -1409,7 +1437,16 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             self._fin_filt = np.clip(self._delayed_action, -4.0, 4.0).astype(np.float32)
             self.max_steps = self.step_count + int(FINISH_S / 0.02)
         a = np.asarray(action, np.float32)
-        self._fin_filt = (self._fin_filt + self.action_filter * (a - self._fin_filt)).astype(np.float32)
+        f = self.action_filter
+        if self.route_rest > 0.0:
+            r = self.standing_report()
+            # Latched on the first `idle`, released if it ever stops
+            # standing: zero action is PASSIVE and cannot catch a shove, the
+            # finisher can.
+            self._resting = r["standing"] and (self._resting or r["idle"])
+            if self._resting:
+                a, f = np.zeros_like(a), self.route_rest
+        self._fin_filt = (self._fin_filt + f * (a - self._fin_filt)).astype(np.float32)
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, self._fin_filt)
         self.trace.append(self._stood)
         if terminated or truncated:

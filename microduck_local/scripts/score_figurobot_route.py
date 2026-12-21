@@ -10,17 +10,21 @@ Counts rises, idle finishes, lifted steps (air steps, mm), slide, leg speed.
 
 env: EPS, SEC (14), F2 (finisher filter, 0.2), RES (residual, 0.5), END, TAIL,
 HAND (end|first), JIT (scramble the start joints +/- rad, then settle limp).
-POLICY may be `zero` (the planner's targets alone); FINISHER may be `none`."""
+REST: the env's third stage (`route_rest`) -- once the finisher reaches
+`idle`, zero action (the default pose, arms down) under that filter; default
+the env's own, 0 = off. POLICY may be `zero` (the planner's targets alone); FINISHER may be `none`."""
 import numpy as np, onnxruntime as ort, mujoco, sys, os
 from microduck_local.robots.figurobot_env import FigurobotRouteEnv, FigurobotWalkEnv
 pol, fin, route = sys.argv[1], sys.argv[2], sys.argv[3]
 OUT = sys.argv[4] if len(sys.argv) > 4 else None
 F2 = float(os.environ.get("F2", "0.2")); EPS = int(os.environ.get("EPS", "24")); SEC = float(os.environ.get("SEC", "14"))
 RES = float(os.environ.get("RES", "0.5"))
+from microduck_local.robots.figurobot_env import REST_FILTER
+REST = float(os.environ.get("REST", REST_FILTER))
 sr = None if pol == "zero" else ort.InferenceSession(pol)
 sf = None if fin == "none" else ort.InferenceSession(fin)
 END = os.environ.get("END"); TAIL = int(os.environ.get("TAIL", "50"))
-env = FigurobotRouteEnv(route=route, route_residual=RES, route_end=None if END is None else int(END), route_tail=TAIL, action_filter=0.3, actuator_force="dc",
+env = FigurobotRouteEnv(route=route, route_residual=RES, route_end=None if END is None else int(END), route_tail=TAIL, route_rest=REST, action_filter=0.3, actuator_force="dc",
                         domain_rand=True, obs_noise=True)
 m, d = env.model, env.data
 scale = np.asarray(env.robot.action_scale, np.float32)
@@ -52,7 +56,7 @@ for ep in range(EPS):
         mujoco.mj_forward(m, d); env._settle_limp(1.0); env._prime_here(); env._res[:] = 0
         env.step_count = 0; o = env._get_obs()
     handed = False; fr = []; td = sh = 0; sl = 0.0; air = [0, 0]; z0 = [0.0, 0.0]; zmax = [0.0, 0.0]; lifts = []; qd = []; t_idle = None; t_hand = None
-    prev = pp = None; filt = None; ever = False
+    prev = pp = None; filt = None; ever = False; arms = []
     for t in range(int(SEC * 50)):
         r = env.standing_report()
         ever = ever or r["standing"]
@@ -78,12 +82,14 @@ for ep in range(EPS):
                 if cur[f] and not prev[f]: td += 1; sh += air[f] < 5; lifts.append((air[f], zmax[f] - z0[f])); air[f] = 0
             prev, pp = cur, pc; qd.append(np.abs(d.qvel[6:18]).max())
             if t_idle is None and r["idle"]: t_idle = (t - t_hand) / 50
+            arms.append(r["arm_off_deg"])
         if OUT and t % 2 == 0:
             cam = mujoco.MjvCamera(); cam.lookat[:] = [d.qpos[0], d.qpos[1], 0.2]; cam.distance = 1.3; cam.azimuth = 60; cam.elevation = -8
             Rr.update_scene(d, cam); im = Image.fromarray(Rr.render()); dr = ImageDraw.Draw(im)
             dr.text((5, 5), f"t {t/50:.2f}s  base {r['base_z']:.2f} m  feet {r['feet_apart']:.2f} m  legs {r['leg_off_deg']:.0f} deg off", fill=(255, 255, 0))
             dr.text((5, 18), f"{'IDLE' if r['idle'] else ('STANDING' if r['standing'] else '')}  lifted steps {sum(1 for a_, z in lifts if z > 0.01)}", fill=(255, 255, 0))
-            dr.text((5, 31), "driver: " + (fin.split('/')[-2] + " finisher" if handed else pol.split('/')[-2] + " route policy (learned, from the floor)"), fill=(255, 255, 0))
+            dr.text((5, 44), f"arms {r['arm_off_deg']:.0f} deg off default", fill=(255, 255, 0))
+            dr.text((5, 31), "driver: " + ("zero action (rest pose)" if env._resting else fin.split('/')[-2] + " finisher" if handed else pol.split('/')[-2] + " route policy (learned, from the floor)"), fill=(255, 255, 0))
             fr.append(np.asarray(im))
         if te or tr: break
     rose += ever
@@ -95,9 +101,9 @@ for ep in range(EPS):
             imageio.mimsave(OUT + ".mp4", fr, fps=25); print("rendered episode", ep); break
         continue
     if t_hand is None: print(f"  ep{ep} never stood (row {env._row():.0f})"); continue
-    rows.append((r["standing"], r["idle"], td, sh, sl, np.degrees(np.median(qd)) if qd else 0, t_idle, r["feet_apart"]))
-    print(f"  ep{ep} stood {t_hand/50:.1f}s end standing {r['standing']} idle {r['idle']} slide {sl*100:.0f} cm leg {rows[-1][5]:.0f} deg/s t_idle {t_idle} lifts(steps,mm) {[(a_, round(z*1000)) for a_, z in lifts][:10]}")
-    if OUT and r["idle"]:
+    rows.append((r["standing"], r["idle"], td, sh, sl, np.degrees(np.median(qd)) if qd else 0, t_idle, r["feet_apart"], r["rest"], r["arm_off_deg"], max(arms) if arms else 0))
+    print(f"  ep{ep} stood {t_hand/50:.1f}s end standing {r['standing']} idle {r['idle']} REST {r['rest']} arms {r['arm_off_deg']:.1f} deg (max {rows[-1][10]:.0f}) slide {sl*100:.0f} cm leg {rows[-1][5]:.0f} deg/s t_idle {t_idle} lifts(steps,mm) {[(a_, round(z*1000)) for a_, z in lifts][:10]}")
+    if OUT and (r["rest"] if REST > 0 else r["idle"]):
         idx = np.linspace(0, len(fr) - 1, 10).astype(int)
         imageio.imwrite(OUT + "_sheet.png", np.concatenate([np.concatenate([fr[i] for i in idx[:5]], 1), np.concatenate([fr[i] for i in idx[5:]], 1)], 0))
         imageio.mimsave(OUT + ".mp4", fr, fps=25); print("rendered episode", ep); break
@@ -105,6 +111,7 @@ if sf is None:
     print(f"{pol} alone from the floor: ever stood {rose}/{EPS}, standing at {SEC:.0f}s {sum(r[1] for r in rows)}/{EPS}")
 elif not OUT:
     ok = rows
-    A = np.array([[x if x is not None else np.nan for x in r] for r in ok], float) if ok else np.zeros((0, 8))
+    A = np.array([[x if x is not None else np.nan for x in r] for r in ok], float) if ok else np.zeros((0, 11))
     print(f"FROM THE FLOOR: rose {rose}/{EPS}; end standing {int(A[:,0].sum())}, end IDLE {int(A[:,1].sum())}/{EPS}; "
+          f"end REST (idle + arms) {int(A[:,8].sum())}/{EPS}, arms med {np.median(A[:,9]) if len(A) else 0:.1f} deg; "
           f"slide med {np.median(A[:,4])*100 if len(A) else 0:.0f} cm, leg speed med {np.median(A[:,5]) if len(A) else 0:.0f} deg/s")

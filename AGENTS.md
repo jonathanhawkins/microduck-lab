@@ -177,7 +177,10 @@ by `setup.sh`; upstream no longer vendors them).
   (`fig-rt3`) and with a finisher retrained on THAT riser's stands
   (`fig-fin11` — behind the new riser the old finisher fell to 1/24), it
   ends idle 24/24 from the route's pose and 21/24 at +/-0.6 rad, two lifted
-  steps every time. A finisher must be trained on its own riser's stands. **Before concluding a
+  steps every time. A finisher must be trained on its own riser's stands. `idle` reads the legs only, so the finish held the arms 18 deg off
+  their default; a THIRD controller (zero action once `idle`,
+  `FigurobotRouteEnv.route_rest`) ends the arms hanging down 24/24, 0.8 deg
+  off (`standing_report()["rest"]`). **Before concluding a
   learner cannot follow a demonstration, give it the demonstration's CLOCK.**
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,

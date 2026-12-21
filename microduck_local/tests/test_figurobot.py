@@ -872,3 +872,39 @@ def test_a_HANDED_route_env_steps_the_finishers_action_not_the_planners():
     assert not env.handed_off and env.action_filter == 0.3
     env.reset(seed=1)
     assert not env.handed_off and env._act_clip > 4.0
+
+
+def test_once_IDLE_a_handed_route_env_rests_ARMS_DOWN_and_lets_go_if_it_falls():
+    """`idle` never looked at the arms, so the finisher's rest stand held
+    them bent 18 deg off (0/12 `rest`). The env's third stage drives zero
+    action -- the default pose, arms down -- once it first reaches `idle`,
+    and hands back to the finisher if it ever stops standing, because zero
+    action is passive. A/B: with `route_rest=0` the same action wins."""
+    import numpy as np
+    import mujoco
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+    out = {}
+    for rest in (0.1, 0.0):
+        env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, route_rest=rest,
+                                domain_rand=False, obs_noise=False)
+        env.reset(seed=0)
+        mujoco.mj_resetDataKeyframe(env.model, env.data, 0)   # STAND
+        mujoco.mj_forward(env.model, env.data)
+        env._prime_here()
+        env.handed_off, env.action_filter = True, 0.2
+        env.arm_off_deg()
+        a = np.zeros(env.nj, np.float32)
+        a[env._arm_ix] = 1.0           # a finisher that would lift the arms
+        for _ in range(100):
+            env.step(a)
+        r = env.standing_report()
+        assert r["idle"]
+        out[rest] = (r["arm_off_deg"], r["rest"], env._resting)
+    assert out[0.1][1] and out[0.1][2] and out[0.1][0] < 2.0
+    assert not out[0.0][1] and not out[0.0][2] and out[0.0][0] > 15.0
+    # knocked flat, it is no longer resting: the finisher's action is back
+    env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, domain_rand=False, obs_noise=False)
+    env.reset(seed=0, options={"family": "floor"})
+    env.handed_off, env._resting = True, True
+    env.step(np.zeros(env.nj, np.float32))
+    assert not env._resting

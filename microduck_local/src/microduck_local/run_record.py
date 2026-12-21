@@ -124,6 +124,7 @@ REPLAY_KWARGS = (
     "action_filter", "tilt_range", "crouch_prob", "crouch_tilt",
     "crouch_knee", "state_prob", "state_range", "state_bank",
     "route", "route_residual", "route_end", "route_tail", "route_jitter",
+    "route_rest",
 )
 
 
