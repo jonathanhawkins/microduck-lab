@@ -151,6 +151,15 @@ by `setup.sh`; upstream no longer vendors them).
   `standing`. Zero action finishes a <= 0.20 m stand into it every time
   (feet 0.08 m, 1 deg off) and topples from wider ones, so hand off once
   the feet are in, as the Asimov hands to its walker.
+  **The stutter Jonathan saw (2026-12-21) was the riser's leg jitter
+  (160-220 deg/s) and its soles scrubbing 43-75 cm — NOT hops**: every
+  counted "touchdown" rose 0 mm (a contact flicker), so count lift height
+  before calling anything a step. Charging the riser made it worse; a
+  separate FINISHER (`fig-fin4`, `FILTER 0.2`, `SMOOTH`/`IDLE`/`STEP` knobs)
+  handed the robot at its FIRST stand ends idle in a median 0.5 s at 1
+  deg/s (14 of 18 rises from band 0.75-1.0). It draws the feet in mostly
+  by sliding, not by lifted steps — Track 15 has why the scripted stepper
+  fell.
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen
