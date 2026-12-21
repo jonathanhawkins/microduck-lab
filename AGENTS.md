@@ -145,6 +145,12 @@ by `setup.sh`; upstream no longer vendors them).
   a success test is a list of contacts, check WHICH PART of the geom is
   touching** — a contact list cannot tell a sole from its edge. A floor
   stand is 0/24 for every trained policy.
+  **The deliverable ENDS in the rest stand** (Jonathan, 2026-12-20: "not
+  all with its legs spread out"): `standing_report()["idle"]` — standing,
+  feet <= 0.10 m, legs within 5 deg of the default pose — sits beside
+  `standing`. Zero action finishes a <= 0.20 m stand into it every time
+  (feet 0.08 m, 1 deg off) and topples from wider ones, so hand off once
+  the feet are in, as the Asimov hands to its walker.
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen
