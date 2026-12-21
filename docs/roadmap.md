@@ -23228,6 +23228,12 @@ at 6-8 mm of lift, but most of the gap still closes by sliding (median
 17 cm). `fig-fin3` (same knobs without `STEP`) was stopped at 0.9 M still
 gliding. Render: `runs/_renders/figurobot_fin4_chain.mp4`.
 
+`fig-fin5` (from fin4, `STEP=1000,8`, slide charge 25): 18/26 standing =
+18/26 idle, 0.3 s to idle, slide 12 cm — a NULL on stepping: tripling the
+step pay against a x2.5 slide charge produced no more lifted landings. The
+policy has found that drawing the feet in while straightening is cheaper
+than any single-support phase, and no weight has moved it.
+
 Still open: a real lifted step (the balance controller above), the floor
 (the riser's 0/24 from bands below 0.5 is unchanged — `fig-nh12` at +3 M:
 0/12 in both floor bands, stopped), and wiring the two-policy finish into
