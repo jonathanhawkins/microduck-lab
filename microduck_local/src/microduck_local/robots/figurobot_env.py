@@ -1281,6 +1281,9 @@ STYLE_JOINT, STYLE_FOOT_Z, STYLE_SLIP, STYLE_RESIDUAL = 0.35, 0.012, 0.05, 0.05
 #: that sole on the floor (under `STEP_DRAG_Z`) ends the episode. `fig-mo2`
 #: was paid for sole height and dragged the foot in at 0 mm regardless.
 STEP_REF_Z, STEP_DRAG_Z, STEP_UPRIGHT = 0.015, 0.002, 0.7
+#: ...and a sole the route keeps planted ends it once it has slid this far (m)
+#: from where it was put down. `fig-mo3` slid one 5-6 cm.
+PLANT_SLIDE = 0.035
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1419,6 +1422,19 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         swing = self._ref_swing[int(round(self._row()))]
         return bool(swing.any() and (self._soles_now()[0][swing, 0] < STEP_DRAG_Z).any())
 
+    def _left_spot(self) -> bool:
+        """A planted sole that has left its spot. The spot is where it first
+        lay flat; lifting it, or the route lifting it, forgets the spot."""
+        plant = self._ref_plant[int(round(self._row()))]
+        z, xy = self._soles_now()
+        for k in range(2):
+            if not plant[k] or z[k, 0] > STEP_DRAG_Z:
+                self._spot[k] = None
+            elif self._spot[k] is None and z[k, 1] < ROUTE_PLANT_Z:
+                self._spot[k] = xy[k].copy()
+        return any(s is not None and np.linalg.norm(xy[k] - s) > PLANT_SLIDE
+                   for k, s in enumerate(self._spot))
+
     def _style_terms(self) -> dict:
         w = self.route_style
         e = self.data.qpos[self.joint_qpos_adr] - self._ref(self._rq)[self.joint_qpos_adr]
@@ -1476,6 +1492,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._prime_here()
         self._res[:] = 0.0
         self._sole_prev = None
+        self._spot = [None, None]
         self.handed_off = False
         self._resting = False
         self._fin_filt = None
@@ -1542,7 +1559,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)
         pose, dz, dg = self._deviation()
         off = pose > ROUTE_CUT_POSE or abs(dz) > ROUTE_CUT_Z or dg > ROUTE_CUT_G
-        off = off or (self.route_style > 0.0 and self._dragging())
+        off = off or (self.route_style > 0.0 and (self._dragging() or self._left_spot()))
         if off and not truncated:
             terminated = True
         self.trace.append(self._stood)

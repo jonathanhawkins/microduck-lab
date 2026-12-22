@@ -950,3 +950,16 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
     d.qpos[2] += 0.01
     mujoco.mj_forward(m, d)
     assert not env._dragging()
+    # a planted sole may settle, not travel -- and a LIFTED one may do both
+    env._ref_swing[i] = False
+    for lift, slid in ((0.0, True), (0.01, False)):
+        at()
+        env._spot = [None, None]
+        assert not env._left_spot()
+        d.qpos[0] += 0.02
+        mujoco.mj_forward(m, d)
+        assert not env._left_spot()
+        d.qpos[2] += lift
+        d.qpos[0] += 0.03
+        mujoco.mj_forward(m, d)
+        assert env._left_spot() is slid

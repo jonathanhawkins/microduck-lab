@@ -23515,3 +23515,16 @@ now uses exp(-|e|/k) and ends an episode that drags a stepping foot; `fig-mo3`
 trains that at the person's real pace (1.0; at 0.8 the right shoulder
 saturated and lagged up to 72 deg). Instrument:
 `scripts/probe_figurobot_mocap.py`.
+
+**`fig-mo3`** (5M, fresh, 4.68 s): 24/24 stand and rest from the floor and
+from +/-0.3 rad starts, **11.6 deg** off its pose, arms at worst 31 deg (45 for
+`fig-mo1`), the last step a real **42-46 mm** lift, and the route policy ALONE
+now ends at rest 24/24 (`fig-mo1`: 0/24). Its fault: planted feet slid 20 cm
+(`fig-mo1`: 12). **The reference did it**: its own left foot slid 10.1 cm,
+because the solver priced slip frame to frame and sub-mm slips add up. One
+SPOT per foot contact (`--anchor 16`, ramped in; soles only -- pinning knees
+and hands, which roll, stopped it converging) leaves 0.6 cm. Scored on that
+reference `fig-mo3` slides 21 cm in total against 33, untrained. `route_style`
+now also ends an episode whose planted sole leaves its spot by 3.5 cm; from
+the floor `fig-mo3` trips it 16/16, always at rows 92-96, the landing of the
+last step. `fig-mo4` trains from there.

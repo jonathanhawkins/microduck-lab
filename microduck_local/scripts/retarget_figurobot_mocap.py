@@ -48,7 +48,7 @@ CONTACTS = {"chest": [(0, 1.72)], "pelvis": [(0, 1.85)],
 #: The step-in: (sole, lift-off, touch-down, peak clearance m). The person's
 #: foot clears by ~2 % of leg length, which smoothing reduced to 5 mm here.
 STEPS = [("r", 4.76, 5.14, 0.024)]
-W = dict(seg=1.0, hip=1.0, line=0.5, z=120.0, stick=100.0, pen=30.0, lim=8.0, zmp=10.0,
+W = dict(seg=1.0, hip=1.0, line=0.5, z=120.0, stick=100.0, anchor=16.0, pen=30.0, lim=8.0, zmp=10.0,
          acc=0.35, reg=0.03, end=3.0, shrink=0.7)
 
 
@@ -188,7 +188,9 @@ class Retarget:
                     ok = off >= 0
                     A[off[ok], (a * nv + rr)[ok]] += (Ja.T @ Jb)[ok]
 
+        seen, spot = {}, getattr(self, "spot", {})
         prev, com, Jcom, sup = {}, np.zeros((N, 3)), np.zeros((N, 3, nv)), []
+        self.ncon = {}
         for i in range(N):
             d.qpos[:] = q[i]
             mujoco.mj_forward(m, d)
@@ -263,6 +265,15 @@ class Retarget:
                         g0 = self.part[part][0]
                         cur[part] = self.pt(m.geom_bodyid[g0], m.geom_pos[g0])
             for k in cur:
+                # ONE spot per contact, not just frame-to-frame stick: slips of
+                # a fraction of a mm a frame added up to a 10 cm slide.
+                if k not in prev:
+                    self.ncon[k] = self.ncon.get(k, -1) + 1
+                key = (k, self.ncon[k])
+                seen.setdefault(key, []).append(cur[k][0][:2].copy())
+                if key in spot and "sole" in k:        # knees and hands roll
+                    w = W["anchor"] * np.clip((it / iters - 0.4) / 0.3, 0, 1)
+                    add([(i, w * cur[k][1][:2])], w * (cur[k][0][:2] - spot[key]))
                 if k in prev:
                     w = full * W["stick"]
                     r = (cur[k][0] - prev[k][0])[:2]
@@ -274,6 +285,8 @@ class Retarget:
             com[i] = d.subtree_com[0]
             mujoco.mj_jacSubtreeCom(m, d, Jcom[i], 0)
             add([(i, np.concatenate(rows))], np.concatenate(res))
+        self.spot = {k: np.mean(v, 0) for k, v in seen.items()}
+        stat["drift"] = max(((np.ptp(np.array(v), 0).max(), k) for k, v in seen.items() if "sole" in k[0]), default=(0, None))
         for i in range(N):                             # balance, this body's own
             a, b = max(i - 1, 0), min(i + 1, N - 1)
             if len(sup[i]) < 2:
@@ -317,7 +330,7 @@ class Retarget:
                 mujoco.mj_integratePos(self.m, q[i], dq[i], 1.0)
             if it % 8 == 0 or it == iters - 1:
                 z = np.array(st["zmp"])
-                print(f"it {it:3d} step {np.abs(dq).max():.3f} seg {st['seg']:.3f} slide/frame {st['slide']*1e3:.1f} mm ({st.get('where')}) "
+                print(f"it {it:3d} step {np.abs(dq).max():.3f} seg {st['seg']:.3f} slide/frame {st['slide']*1e3:.1f} mm ({st.get('where')}) drift {st['drift'][0]*1e3:.0f} mm {st['drift'][1]} "
                       f"pen {st['pen']*1e3:.1f} mm contact z {st['z']*1e3:.1f} mm "
                       f"zmp out: {np.mean(z > .005):.0%} of frames, max {z.max()*1e3:.0f} mm", flush=True)
         self.zmp_out = np.array(st["zmp"])
@@ -353,10 +366,11 @@ def main():
     ap.add_argument("--hold", type=float, default=0.5)
     ap.add_argument("--zmp", type=float, default=W["zmp"])
     ap.add_argument("--stick", type=float, default=W["stick"], help="weight of planted contacts")
+    ap.add_argument("--anchor", type=float, default=W["anchor"], help="weight of ONE spot per contact")
     ap.add_argument("--acc", type=float, default=W["acc"])
-    ap.add_argument("--iters", type=int, default=75)
+    ap.add_argument("--iters", type=int, default=100)
     a = ap.parse_args()
-    W.update(zmp=a.zmp, acc=a.acc, stick=a.stick, z=1.2 * a.stick)
+    W.update(zmp=a.zmp, acc=a.acc, stick=a.stick, anchor=a.anchor, z=1.2 * a.stick)
     h = hashlib.sha256()
     with open(a.h5, "rb") as f:
         for c in iter(lambda: f.read(1 << 22), b""):
