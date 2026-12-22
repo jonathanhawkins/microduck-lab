@@ -1299,6 +1299,9 @@ STYLE_CHEST = 0.15
 #: `style_heading`: e-fold (rad) of the turn away from the route. `fig-mo10`
 #: turned 40 deg pivoting on its knees; no term read a heading.
 STYLE_HEADING = 0.25
+#: `style_rest`: e-fold (deg off the default legs, arms at half) once the route
+#: is over. `fig-mo12` held its last row 5.1 deg off: `rest` allows 5.
+STYLE_REST = 4.0
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1599,7 +1602,11 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             terms.update(self._style_terms())
         rep = self.standing_report()
         self._stood = bool(rep["standing"])
-        terms["stand_tail"] = (0.5 if (self._stood and self._row() >= self._rows - 1) else 0.0)
+        end = self._stood and self._row() >= self._rows - 1
+        terms["stand_tail"] = 0.5 if end else 0.0
+        if self.route_style:                       # ...and standing in the REST pose
+            off = rep["leg_off_deg"] + 0.5 * rep["arm_off_deg"]
+            terms["style_rest"] = 0.5 * self.route_style * float(np.exp(-off / STYLE_REST)) if end else 0.0
         return float(sum(terms.values())), terms
 
     def route_done(self) -> bool:

@@ -23630,3 +23630,15 @@ measured in the hip line's heading (a pelvis bent over a crouch has none of its
 own: the old frame jumped 25 cm between rows). The reference lift is 3 cm.
 `fig-mo12`, 4M from `fig-mo11`; untrained it is cut 44/44 at rows 43-45, at
 7-8 cm of miss against the limit's 7.
+
+**`fig-mo12`: the step is right, the rise is upright, the ending misses by a
+hair.** 24/24 stand (23/24 from +/-0.3 rad), foot never more than 5.0 cm from the
+person's (9.9), 16.5 cm out (18.5), slide 6.0 cm, heading 18 deg off, 11.8 deg
+off the pose. The chest is 4-7 deg off the person's through the rise (rows
+52-64), where `fig-mo10` is 7-26. Both are ~40 deg off at rows 40-48: the
+person's trunk comes up while the foot swings, the robot keeps its hands down
+until it lands. The "side lean" quoted there for mo11/mo12 (~40 deg) was a trunk
+bent FORWARD read through a heading: measure a lean only where the body is up.
+Holding its own last row it is 5.1 deg off the default legs, so `rest` (5) is
+0/24; 24/24 with the zero-action ending. `style_rest` pays the default pose once
+the route is over; `fig-mo13`, 2M from `fig-mo12`.

@@ -989,6 +989,21 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         assert env._left_spot() is slid
 
 
+def test_route_STYLE_pays_the_REST_pose_only_once_the_route_is_over():
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+
+    env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, route_style=1.0,
+                            domain_rand=False, obs_noise=False)
+    env.reset(seed=0)
+    rest = {"standing": True, "leg_off_deg": 0.0, "arm_off_deg": 0.0}
+    paid = []
+    for row, off in ((env._rows - 2, 0.0), (env._rows - 1, 0.0), (env._rows - 1, 5.0)):
+        env._r0, env.step_count = row, 0
+        env.standing_report = lambda o=off: {**rest, "leg_off_deg": o}
+        paid.append(env._compute_reward()[1]["style_rest"])
+    assert paid[0] == 0.0 and paid[1] == pytest.approx(0.5) and 0.1 < paid[2] < 0.2
+
+
 def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():
     """`route_lead` moves the feed-forward only: the phase, the reward's
     reference and the default (0) are untouched, and the end is held."""
