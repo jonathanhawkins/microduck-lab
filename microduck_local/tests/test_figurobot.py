@@ -937,7 +937,7 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
     on = at()
     assert on.pop("style_residual") == 0.0
     assert on == pytest.approx({"style_joint": 0.5, "style_step": 0.25, "style_plant": 0.25,
-                                "style_feet": 0.5})
+                                "style_feet": 0.5, "style_chest": 0.5})
     slid, bent = at(dx=0.004), at(elbow=0.5)      # 4 mm in 20 ms = 0.2 m/s
     assert slid["style_plant"] < 0.02 and slid["style_joint"] == on["style_joint"]
     assert bent["style_joint"] < 0.49 and bent["style_plant"] == on["style_plant"]
@@ -947,6 +947,12 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
     kick = m.joint("r_hip_roll_joint").qposadr[0]
     env._r0, env.step_count = i, 0
     assert env._ref_upright[i]
+    # a chest leaning over a level pelvis is the chest's miss, and only a lean
+    waist = m.joint("chest_roll_joint").qposadr[0]
+    d.qpos[:] = env._rq[i]
+    d.qpos[waist] += 0.2
+    mujoco.mj_forward(m, d)
+    assert env._chest_miss() == pytest.approx(0.2, abs=0.02)
     miss = []
     for roll in (0.0, 0.1, 0.4):
         d.qpos[:] = env._rq[i]
@@ -955,6 +961,7 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         mujoco.mju_mulQuat(d.qpos[3:7], yaw, d.qpos[3:7].copy())
         mujoco.mj_forward(m, d)
         miss.append(env._feet_miss())
+        assert env._chest_miss() < 1e-4              # turned, not leaning
     assert miss[0] < 1e-6 < 0.02 < miss[1] < 0.07 < miss[2]
     # a sole on the floor where the route swings it is a drag, and only there
     at()

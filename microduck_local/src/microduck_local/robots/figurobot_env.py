@@ -1291,6 +1291,10 @@ PLANT_SLIDE = 0.035
 #: with a drag fatal the safe step was a KICK: `fig-mo3` swung the foot 25 cm
 #: out and 5 cm up where the person's goes 15 and 2.
 STYLE_FEET, FEET_CUT = 0.03, 0.07
+#: How far the CHEST's tilt is from the route's (rad, 1/e). `route_up` reads
+#: the pelvis, and `fig-mo7` leaned its chest 22 deg sideways over a pelvis at
+#: 6 where the person's are at 5 and 2.
+STYLE_CHEST = 0.15
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1430,23 +1434,32 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             return 0.0
         return float(np.linalg.norm(self._feet_now() - self._ref(self._ref_feet)))
 
+    def _chest_miss(self) -> float:
+        """Angle (rad) between world up as the chest sees it now and in the
+        route: every lean, and no heading."""
+        now = self.data.xmat[self._chest].reshape(3, 3)[2]
+        ref = self._ref(self._ref_chest)
+        return float(np.arctan2(np.linalg.norm(np.cross(now, ref)), now @ ref))
+
     def _ref_soles(self) -> None:
         """Per row: the route's own sole heights, and which soles it plants."""
         m, d = self.model, self.data
         self._style_soles = [m.geom(n).id for n in ("l_sole", "r_sole")]
         keep = d.qpos.copy(), d.qvel.copy()
         z, xy = np.empty((self._rows, 2, 2)), np.empty((self._rows, 2, 2))
-        feet = np.empty((self._rows, 3))
+        feet, chest = np.empty((self._rows, 3)), np.empty((self._rows, 3))
+        self._chest = m.body("chest_pitch_link").id
         for i in range(self._rows):
             d.qpos[:] = self._rq[i]
             mujoco.mj_kinematics(m, d)
             z[i], xy[i] = self._soles_now()
             feet[i] = self._feet_now()
+            chest[i] = d.xmat[self._chest].reshape(3, 3)[2]
         d.qpos[:], d.qvel[:] = keep
         mujoco.mj_forward(m, d)
         v = np.linalg.norm(np.gradient(xy, axis=0), axis=2) / (TRACK_ROW_STEPS * C.CTRL_DT)
         self._ref_sole_z = z[:, :, 0]
-        self._ref_feet = feet
+        self._ref_feet, self._ref_chest = feet, chest
         self._ref_upright = self._rg[:, 2] < -STEP_UPRIGHT
         swing = z[:, :, 0] > STEP_REF_Z
         self._ref_swing = swing & self._ref_upright[:, None]
@@ -1487,6 +1500,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             "style_step": 0.25 * w * float(np.exp(-(dz / STYLE_FOOT_Z) ** 2).mean()),
             "style_plant": 0.25 * w * slip,
             "style_feet": 0.5 * w * float(np.exp(-self._feet_miss() / STYLE_FEET)),
+            "style_chest": 0.5 * w * float(np.exp(-self._chest_miss() / STYLE_CHEST)),
         }
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).

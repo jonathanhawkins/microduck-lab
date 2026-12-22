@@ -23551,3 +23551,11 @@ base held on the route, feed-forward alone misses by 6.7 / 5.2 / 4.0 / 3.6 /
 4.0 deg at a lead of 0 / 1 / 2 / 3 / 4 rows. `route_lead` 3 on `fig-mo6`
 UNTRAINED: 13.4 -> 11.3 deg, 12/12 standing. `fig-mo7` trains with it. **A
 recorded pose is not a command: send it as early as the servo is late.**
+
+**`fig-mo7`** (4M from `fig-mo6`, lead 3): 24/24 stand (24/24 rest with the
+zero-action ending, 0/24 if the policy holds its last row itself), 12.0 deg
+off. Lateness was NOT the lean: 16 deg at the last step still, and from
+earlier. Split by link at 3.2 s, pelvis side lean 6 (person 2), chest 22 over
+it (person 5): `route_up` reads the pelvis and nothing read the chest.
+`style_chest` prices its tilt, yaw-free; `fig-mo7` earns 46 % of it.
+`fig-mo8` trains with it. The README clip is `fig-mo5`.

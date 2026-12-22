@@ -5,7 +5,8 @@
 
 After the route, the third argument drives: `zero` (default pose, eased in at
 the rest filter), `hold` (the route policy keeps its last row) or a finisher
-.onnx. env: EPS (24), SEC (8), JIT (0), AZ (camera azimuth, 60)."""
+.onnx. env: EPS (24), SEC (8), JIT (0), AZ (camera azimuth, 60), LEAD (rows of
+feed-forward lead: the run's own `route_lead`, 0)."""
 import os
 import sys
 
@@ -18,7 +19,7 @@ from microduck_local.robots.figurobot_env import REST_FILTER, FigurobotRouteEnv
 pol, route, after = sys.argv[1:4]
 OUT = sys.argv[4] if len(sys.argv) > 4 else None
 E = lambda k, v: float(os.environ.get(k, v))
-env = FigurobotRouteEnv(route=route, route_tail=75, route_jitter=E("JIT", 0),
+env = FigurobotRouteEnv(route=route, route_lead=E("LEAD", 0), route_tail=75, route_jitter=E("JIT", 0),
                         actuator_force="dc", domain_rand=True, obs_noise=True)
 m, d = env.model, env.data
 sp = ort.InferenceSession(pol)
