@@ -1299,6 +1299,10 @@ STYLE_CHEST = 0.15
 #: `style_heading`: e-fold (rad) of the turn away from the route. `fig-mo10`
 #: turned 40 deg pivoting on its knees; no term read a heading.
 STYLE_HEADING = 0.25
+#: The residual's fade: from the row where the reference's leg joints stay
+#: within FADE_NEAR (rad) of their last, over FADE_ROWS rows. On clip 139_16
+#: that is 60-72; from 56 `fig-mo12` still stands 8/8, from 52 it falls.
+FADE_NEAR, FADE_ROWS = 0.45, 12
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1486,6 +1490,11 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         # From here on some foot is always planted.
         bare = np.nonzero(~self._ref_plant.any(1))[0]
         self._ref_bearing = np.arange(self._rows) > (bare[-1] if len(bare) else -1)
+        # The rise is all but over once every leg joint stays this near its last.
+        legs = self._rq[:, self.joint_qpos_adr[
+            [i for i, n in enumerate(self.robot.joint_names) if "hip" in n or "knee" in n or "ankle" in n]]]
+        far = np.abs(legs - legs[-1]).max(1) > FADE_NEAR
+        self._fade_row = int(np.nonzero(far)[0][-1]) + 1 if far.any() else 0
         # A step is a sole in the air while the route is upright, or while the
         # OTHER foot bears: `fig-mo10` dragged its second foot 15 cm under it
         # from a crouch, where "upright" never looked.
@@ -1633,12 +1642,17 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         if self.handed_off:
             return self._finisher_step(action)
         a, f = np.asarray(action, np.float32), self.action_filter
-        if self.route_style > 0.0 and self.route_done():
-            # The route ends in the rest stand, so there is nothing left to
-            # correct: ease the residual out. `fig-mo12` held 5.1 deg off it,
-            # and paying for the rest pose (`fig-mo13`) did not move that. Read
-            # every step, so a robot that stops standing gets its policy back.
-            a, f = np.zeros_like(a), REST_FILTER
+        if self.route_style > 0.0:
+            # The route ends in the rest stand, so near it there is nothing
+            # left to correct: fade the residual out WITH the rise. Held to the
+            # last row and dropped there, it made the ending three moves (up; a
+            # 0.8 s creep of the knees with 11 deg of waist twist; the untwist).
+            # A robot not standing once the route is over gets its policy back.
+            if self.route_done():
+                a, f = np.zeros_like(a), REST_FILTER
+            elif self._row() < self._rows - 1:
+                x = float(np.clip((self._row() - self._fade_row) / FADE_ROWS, 0.0, 1.0))
+                a = a * np.float32(1.0 - x * x * (3.0 - 2.0 * x))
         self._res = (self._res + f * (a - self._res)).astype(np.float32)
         ff = (self._ref(self._rf, self.route_lead) - self.default_pose) / np.asarray(self.robot.action_scale)
         total = (ff + self.route_residual * self._res).astype(np.float32)

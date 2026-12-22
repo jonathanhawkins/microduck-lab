@@ -989,23 +989,32 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         assert env._left_spot() is slid
 
 
-def test_route_STYLE_eases_its_residual_out_once_standing_at_the_end():
-    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+def test_route_STYLE_fades_its_residual_out_WITH_the_end_of_the_rise():
+    """Not after it: a residual held to the last row and dropped there makes
+    the ending three moves. A robot that is not standing gets it back."""
+    from microduck_local.robots.figurobot_env import FADE_ROWS, FigurobotRouteEnv
 
     push = np.full(27, 0.5, np.float32)
-    left = {}
-    for name, row, stands in (("end", -1, True), ("mid", -9, True), ("falling", -1, False)):
+
+    def left(at, stands):
         env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, route_style=1.0,
                                 domain_rand=False, obs_noise=False)
         env.reset(seed=0)
-        env._r0, env.step_count = env._rows + row, 0
+        assert 0 < env._fade_row < env._rows - 1       # read off the reference
+        env._fade_row = env._rows - 30                 # clear of this route's end
+        env._r0 = at(env)
+        env.step_count = 0
         real = env.standing_report
         env.standing_report = lambda: {**real(), "standing": stands}
         env._res[:] = 0.5
-        for _ in range(8):
+        for _ in range(6):
             env.step(push)
-        left[name] = float(np.abs(env._res).max())
-    assert left["end"] < 0.25 and left["mid"] == left["falling"] == pytest.approx(0.5)
+        return float(np.abs(env._res).max())
+
+    assert left(lambda e: e._fade_row - 5, True) == pytest.approx(0.5)
+    assert left(lambda e: e._fade_row + FADE_ROWS, False) < 0.3
+    assert left(lambda e: e._rows - 1, True) < 0.3
+    assert left(lambda e: e._rows - 1, False) == pytest.approx(0.5)
 
 
 def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():

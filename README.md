@@ -855,8 +855,9 @@ motion comes from a real person — clip 139_16 of the
    body's support area on every frame. A pose-by-pose copy does not balance.
 2. **Track.** The policy gets the clip's clock and learns only a correction on
    top of the motion. An episode ends when it strays.
-3. **Rest.** The motion ends in the robot's default stand, arms down. Once it is
-   standing there the correction eases out and it simply holds the pose.
+3. **Rest.** The motion ends in the robot's default stand, arms down. The
+   correction fades out over the last part of the rise, so standing up and
+   settling are one movement, and then it simply holds the pose.
 
 | from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
 |---|---|---|
@@ -888,10 +889,10 @@ person's path all the way, and the chest stays 4-7° from theirs through the ris
 reward and the foot's lift changed between them; the commands above are its
 final settings, and nobody has trained them from scratch in one go yet. (The
 first of the three, 5M from scratch, already stood up 24/24, dragging that
-foot.) It is on average **12°** per joint off the person's pose, its arms up to
-40° off. It keeps its hands down until the second foot lands, where the person's
+foot.) It is on average **11°** per joint off the person's pose, its arms up to
+44° off. It keeps its hands down until the second foot lands, where the person's
 trunk is already coming up, swings that foot 16 cm out where theirs goes 12, and
-finishes turned about 20° from where the motion ends. It is one motion, from
+finishes turned about 12° from where the motion ends. It is one motion, from
 lying face down in one arrangement. And **nothing here has run on an FR-R1**.
 
 ## `/train`: graphs for brain-training runs

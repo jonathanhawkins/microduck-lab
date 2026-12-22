@@ -23653,3 +23653,16 @@ comes back if it stops standing. `fig-mo12`, untouched: 24/24 stand and rest,
 route's feed-forward, not in the ONNX. Left over: 16 cm out in the step (12),
 hands down longer than the person's, ~18 deg of heading, and the chain (13M over
 mo10-mo12) has never been run in one go.
+
+**The ending is ONE motion now, with no retraining.** Jonathan saw the back
+straighten as a separate move after the rise. Dropping the residual at the last
+row had made the ending three: up by row 64; 0.8 s of the knees creeping
+straighter with the waist twisting 11 deg; then the untwist, the right knee
+bending back 13 deg. The reference does none of it (at rest by row 66), so it
+was all residual. It now fades WITH the rise, over 12 rows from where the
+reference's legs come within `FADE_NEAR` of their last (60-72 here). Movement
+after reaching 95 % of standing height 1.53 -> 0.34 s, waist 12 -> 3 deg, 11.1
+deg off the pose (11.8), heading 12 off (18), still 24/24 stand and rest, 23/24
+from +/-0.3 rad. Fading from row 56 also stands 8/8; from 52, 2/8; from 48, 0/8:
+the residual is what catches the rise. **An ending that looks like extra moves:
+diff it against the reference before pricing it.**
