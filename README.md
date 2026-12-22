@@ -5,11 +5,12 @@ Train reinforcement-learning policies for the
 open-source ~25 cm bipedal robot, **on an ordinary Apple Silicon Mac with no
 CUDA GPU**. Watch every policy walk, learn, and backflip live in your browser —
 then put the ducks in a room with simulated senses and a brain, and watch them
-follow a person, tidy a playroom, or play 3v3 soccer. Four more bodies ride the
+follow a person, tidy a playroom, or play 3v3 soccer. Five more bodies ride the
 same harness: Unitree's **G1** humanoid, **MARS**, [Innate](https://www.innate.bot)'s
-wheeled robot with an arm, **MOSS**, Show Robotics' tracked litter picker, and
+wheeled robot with an arm, **MOSS**, Show Robotics' tracked litter picker,
 Menlo Research's 1.2 m **Asimov 1** humanoid — which learned here, from
-scratch, to **get up off the floor**.
+scratch, to **get up off the floor** — and Figurobot's 62 cm **FR-R1**, which
+learned to get up **the way a person does, from motion capture of one**.
 
 ![The duck lab viewer: nine ducks running live, mid-backflip and mid-headstand](docs/media/viewer.png)
 
@@ -29,7 +30,19 @@ scratch, to **get up off the floor**.
 |---|---|
 | ![Asimov 1 rising from face down and then standing perfectly still](docs/media/asimov-getup.gif) | ![MOSS picking up litter and dropping it in its bin](docs/media/sim-moss-tidy.gif) |
 
+| The small one: Figurobot's FR-R1 gets up the way a **person** did, learned from motion capture — push up, knees, plant a foot, rise, step in (real time) |
+|---|
+| ![Figurobot FR-R1 pushing up off the floor, planting a foot, standing and stepping its feet together](docs/media/figurobot-getup.gif) |
+
 ## What's new
+
+### December 2026 — a get-up learned from a person
+
+- **[A sixth body, Figurobot's FR-R1](#the-small-one-figurobots-fr-r1)**: 62 cm,
+  1.36 kg, 27 joints, Apache-2.0, fetched at a pinned sha.
+- **[It gets up like a person](#it-gets-up-the-way-a-person-does)**: a motion
+  capture clip, retargeted onto the body so it balances, then tracked by a
+  policy — **24/24** from the floor.
 
 ### October 2026 — somebody else's robot, and it gets up off the floor
 
@@ -816,6 +829,62 @@ Apache-2.0. Bringing in your own robot:
 is the route, the number that settles each step, and the fourteen traps hit
 doing this one for real.
 
+## The small one: Figurobot's FR-R1
+
+![Figurobot FR-R1 lying face down, pushing up onto its knees, planting its left foot, rising and stepping the right foot in](docs/media/figurobot-getup.gif)
+
+[Figurobot](https://github.com/Figurobot/figurobot_description)'s **FR-R1** is a
+62 cm, 1.36 kg, 27-joint humanoid, published under Apache-2.0 with its gains,
+joint limits and both ends of every motor's speed-torque line. No policy ships
+with it, so the 90-float observation is this repo's own, built only from what
+the robot can sense (IMU and joint encoders).
+
+```bash
+uv run fetch-robot figurobot        # MJCF + URDF + meshes + the licence
+```
+
+### It gets up the way a person does
+
+The clip above is one uncut episode from the lab's own stage, drawn by the
+viewer at real speed: one policy, `fig-mo1`, from face down to standing. The
+motion comes from a real person — clip 140_01 of the
+[CMU motion capture database](http://mocap.cs.cmu.edu/) — in three steps:
+
+1. **Retarget.** One solve over the whole motion keeps the person's limb
+   directions and planted contacts, and moves the balance point inside *this*
+   body's support area on every frame. A pose-by-pose copy does not balance.
+2. **Track.** The policy gets the clip's clock and learns only a correction on
+   top of the motion. An episode ends when it strays.
+3. **Rest.** Once it stands, zero action eases it into the default pose, arms
+   down.
+
+| from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
+|---|---|---|
+| the retargeted motion alone, no policy | 0/24 | — |
+| **`fig-mo1`** | **24/24** | **24/24** |
+| `fig-mo1`, starting joints scrambled ±0.3 rad | **24/24** | **24/24** |
+
+```bash
+# from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
+curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5
+uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py \
+    --h5 cmu_2020.h5 --out .cache/figurobot_routes/mocap_140_01_rt.json   # checks its sha256
+MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_140_01_rt.json,0.5,117,75,0.2,2.0 \
+    uv run python -m microduck_local.train --robot figurobot --task route \
+    --envs 16 --steps 5000000 --run-name my-getup --adaptive-kl 0.01 --log-std-init -1.0
+uv run export-walk runs/my-getup
+uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
+    .cache/figurobot_routes/mocap_140_01_rt.json zero      # does it move like the person?
+uv run duck-lab runs/my-getup                              # watch it: localhost:63317
+```
+
+**The honest limits.** Those commands are the *current* recipe, slower and
+stricter than the one that made `fig-mo1`, and it is not scored yet. `fig-mo1`
+is on average **14°** per joint off the person's pose, and its arms up to
+**50°** off at the push-off. Its last step lifts the foot only ~16 mm, and the
+feet slide 4 cm easing into rest. It is one motion, from lying face down in
+one arrangement. And **nothing here has run on an FR-R1**.
+
 ## `/train`: graphs for brain-training runs
 
 ![The /train page: reward curves for brain-training runs](docs/media/train-page.png)
@@ -906,8 +975,10 @@ with its minimum detectable effect, so "we tried that" means something.
 ## License
 
 Apache-2.0 (same as the upstream Microduck repos). Not affiliated with or
-endorsed by Pollen Robotics, [Innate](https://www.innate.bot) or Unitree;
-"Microduck" is Pollen's project, "MARS" is Innate's, and "G1" is Unitree's.
+endorsed by Pollen Robotics, [Innate](https://www.innate.bot), Unitree or
+Figurobot; "Microduck" is Pollen's project, "MARS" is Innate's, "G1" is
+Unitree's, and "FR-R1" is Figurobot's. The get-up motion was made with data
+from mocap.cs.cmu.edu (created with funding from NSF EIA-0196217).
 No robot description is vendored here — `fetch-robot` downloads each one from
 its upstream repository at a pinned sha, under that repository's own licence
 (MARS's is Apache-2.0, from `innate-inc/innate-os`).

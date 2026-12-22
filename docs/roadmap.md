@@ -23490,3 +23490,28 @@ upright > 0.6-0.7 (about 4.95 s, mid-rise) to zero action at filter 0.1/0.2,
 or to `fig-fin11`: 0/12 each.
 Still open: a CLEAN trunk-up from the crouch. That is the one step the
 human route does not have yet, and the one a person does with balance.
+
+**A real person's get-up closes it (2026-12-22).** Jonathan asked for it to
+look "almost coming from mocap data", so the reference is now mocap: CMU clip
+140_01, face down -> push up -> left foot under -> push off the right knee ->
+rise staggered -> step in (`scripts/retarget_figurobot_mocap.py`; the data is
+fetched by hash). One solve over the whole motion: limb DIRECTIONS, planted
+contacts, and this body's ZMP inside its support on every frame. The ZMP had
+to be ADMM: a one-sided penalty switches off the moment a frame gets inside
+and left 46-51 % of frames outside at every weight; ADMM left 0 %.
+
+| run | reference | from the floor, 24 ep (DR, noise, delay) | off the person's pose | last step |
+|---|---|---|---|---|
+| zero residual | v_a, 3.84 s | 0/24 | | |
+| **`fig-mo1`**, 3M, fresh | the same | **24/24 stand, 24/24 rest** (+/-0.3 rad starts too) | **14.0 deg** | 16-19 mm |
+| `fig-mo2`, 4M from mo1, `route_style` v1 | + a 24 mm step | 24/24, 24/24 | 16.1 deg | **0 mm, dragged** |
+
+`fig-mo2` is a NEGATIVE. Its per-joint kernel was a Gaussian of 0.25 rad,
+flat at the 40-110 deg the arms start off by; and pay for sole height did not
+buy a step (`fig-fin7`'s lesson again: cut it, do not price it). Also: the
+first reference's own last step lifted 5 mm, smoothed away by the solver, so
+check the REFERENCE has the motion before paying a policy for it. `route_style`
+now uses exp(-|e|/k) and ends an episode that drags a stepping foot; `fig-mo3`
+trains that at the person's real pace (1.0; at 0.8 the right shoulder
+saturated and lagged up to 72 deg). Instrument:
+`scripts/probe_figurobot_mocap.py`.

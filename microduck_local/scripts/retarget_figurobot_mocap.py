@@ -1,7 +1,7 @@
 """A PERSON getting up, retargeted onto the Figurobot, as a route JSON.
 
     uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py --h5 PATH \
-        --out .cache/figurobot_routes/mocap_140_01.json [--slow 0.8]
+        --out .cache/figurobot_routes/mocap_140_01_rt.json
 
 Source: clip CMU_140_01 (a get-up from lying face down) of the CMU motion
 capture database, in the fitted form Google DeepMind publishes with dm_control
@@ -48,7 +48,7 @@ CONTACTS = {"chest": [(0, 1.72)], "pelvis": [(0, 1.85)],
 #: The step-in: (sole, lift-off, touch-down, peak clearance m). The person's
 #: foot clears by ~2 % of leg length, which smoothing reduced to 5 mm here.
 STEPS = [("r", 4.76, 5.14, 0.024)]
-W = dict(seg=1.0, hip=1.0, line=0.5, z=30.0, stick=25.0, pen=30.0, lim=8.0, zmp=8.0,
+W = dict(seg=1.0, hip=1.0, line=0.5, z=120.0, stick=100.0, pen=30.0, lim=8.0, zmp=10.0,
          acc=0.35, reg=0.03, end=3.0, shrink=0.7)
 
 
@@ -349,12 +349,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--h5", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--slow", type=float, default=0.8, help="robot seconds per clip second (Froude: 0.58)")
+    ap.add_argument("--slow", type=float, default=1.0, help="robot seconds per clip second (Froude: 0.58)")
     ap.add_argument("--hold", type=float, default=0.5)
     ap.add_argument("--zmp", type=float, default=W["zmp"])
     ap.add_argument("--stick", type=float, default=W["stick"], help="weight of planted contacts")
     ap.add_argument("--acc", type=float, default=W["acc"])
-    ap.add_argument("--iters", type=int, default=80)
+    ap.add_argument("--iters", type=int, default=75)
     a = ap.parse_args()
     W.update(zmp=a.zmp, acc=a.acc, stick=a.stick, z=1.2 * a.stick)
     h = hashlib.sha256()
