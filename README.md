@@ -846,7 +846,7 @@ uv run fetch-robot figurobot        # MJCF + URDF + meshes + the licence
 ### It gets up the way a person does
 
 The clip above is one uncut episode from the lab's own stage, drawn by the
-viewer at real speed: one policy, `fig-mo1`, from face down to standing. The
+viewer at real speed: one policy, `fig-mo5`, from face down to standing. The
 motion comes from a real person — clip 140_01 of the
 [CMU motion capture database](http://mocap.cs.cmu.edu/) — in three steps:
 
@@ -855,35 +855,38 @@ motion comes from a real person — clip 140_01 of the
    body's support area on every frame. A pose-by-pose copy does not balance.
 2. **Track.** The policy gets the clip's clock and learns only a correction on
    top of the motion. An episode ends when it strays.
-3. **Rest.** Once it stands, zero action eases it into the default pose, arms
-   down.
+3. **Rest.** The motion ends in the robot's default stand, arms down, and the
+   policy holds it there.
 
 | from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
 |---|---|---|
 | the retargeted motion alone, no policy | 0/24 | — |
-| **`fig-mo1`** | **24/24** | **24/24** |
-| `fig-mo1`, starting joints scrambled ±0.3 rad | **24/24** | **24/24** |
+| **`fig-mo5`** | **24/24** | **24/24** |
+| `fig-mo5`, starting joints scrambled ±0.3 rad | **24/24** | **24/24** |
 
 ```bash
 # from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
 curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5
 uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py \
-    --h5 cmu_2020.h5 --out .cache/figurobot_routes/mocap_140_01_rt.json   # checks its sha256
-MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_140_01_rt.json,0.5,117,75,0.2,2.0 \
+    --h5 cmu_2020.h5 --out .cache/figurobot_routes/mocap_140_01_pin.json   # checks its sha256
+MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_140_01_pin.json,0.5,117,75,0.2,2.0 \
     uv run python -m microduck_local.train --robot figurobot --task route \
     --envs 16 --steps 5000000 --run-name my-getup --adaptive-kl 0.01 --log-std-init -1.0
 uv run export-walk runs/my-getup
 uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
-    .cache/figurobot_routes/mocap_140_01_rt.json zero      # does it move like the person?
+    .cache/figurobot_routes/mocap_140_01_pin.json zero      # does it move like the person?
 uv run duck-lab runs/my-getup                              # watch it: localhost:63317
 ```
 
-**The honest limits.** Those commands are the *current* recipe, slower and
-stricter than the one that made `fig-mo1`, and it is not scored yet. `fig-mo1`
-is on average **14°** per joint off the person's pose, and its arms up to
-**50°** off at the push-off. Its last step lifts the foot only ~16 mm, and the
-feet slide 4 cm easing into rest. It is one motion, from lying face down in
-one arrangement. And **nothing here has run on an FR-R1**.
+**The honest limits.** `fig-mo5` was not one run: it is about 8M steps over
+three, the reward tightened between them, and the commands above are its final
+settings — nobody has trained them from scratch in one go yet. It is on average
+**13°** per joint off the person's pose and its arms up to 37° off. It leans
+about 20° sideways as it takes the last step, where the person leans 7°; it
+finishes turned about 30° from where the motion ends; and its planted feet
+slide about 7 cm in all. The last step itself matches: 16 cm out and 23 mm up,
+against 17 and 23. It is one motion, from lying face down in one arrangement.
+And **nothing here has run on an FR-R1**.
 
 ## `/train`: graphs for brain-training runs
 
