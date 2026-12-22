@@ -1284,6 +1284,11 @@ STEP_REF_Z, STEP_DRAG_Z, STEP_UPRIGHT = 0.015, 0.002, 0.7
 #: ...and a sole the route keeps planted ends it once it has slid this far (m)
 #: from where it was put down. `fig-mo3` slid one 5-6 cm.
 PLANT_SLIDE = 0.035
+#: Where one foot is from the OTHER, in the pelvis's heading (m): the kernel's
+#: 1/e, and the miss that ends an upright episode. Height alone was priced, so
+#: with a drag fatal the safe step was a KICK: `fig-mo3` swung the foot 25 cm
+#: out and 5 cm up where the person's goes 15 and 2.
+STYLE_FEET, FEET_CUT = 0.03, 0.07
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1399,22 +1404,43 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             xy[k] = d.geom_xpos[g][:2]
         return z, xy
 
+    def _feet_now(self) -> np.ndarray:
+        """Right sole from left sole (forward, left, up) in pelvis heading."""
+        d = self.data
+        l, r = self._style_soles
+        w, x, y, z = d.qpos[self._root_qpos + 3:self._root_qpos + 7]
+        a = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        v = d.geom_xpos[r] - d.geom_xpos[l]
+        c, s = np.cos(a), np.sin(a)
+        return np.array([c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]])
+
+    def _feet_miss(self) -> float:
+        """How far that is from the route's (m); 0 while the route is down,
+        where "heading" means nothing."""
+        if not self._ref_upright[int(round(self._row()))]:
+            return 0.0
+        return float(np.linalg.norm(self._feet_now() - self._ref(self._ref_feet)))
+
     def _ref_soles(self) -> None:
         """Per row: the route's own sole heights, and which soles it plants."""
         m, d = self.model, self.data
         self._style_soles = [m.geom(n).id for n in ("l_sole", "r_sole")]
         keep = d.qpos.copy(), d.qvel.copy()
         z, xy = np.empty((self._rows, 2, 2)), np.empty((self._rows, 2, 2))
+        feet = np.empty((self._rows, 3))
         for i in range(self._rows):
             d.qpos[:] = self._rq[i]
             mujoco.mj_kinematics(m, d)
             z[i], xy[i] = self._soles_now()
+            feet[i] = self._feet_now()
         d.qpos[:], d.qvel[:] = keep
         mujoco.mj_forward(m, d)
         v = np.linalg.norm(np.gradient(xy, axis=0), axis=2) / (TRACK_ROW_STEPS * C.CTRL_DT)
         self._ref_sole_z = z[:, :, 0]
+        self._ref_feet = feet
+        self._ref_upright = self._rg[:, 2] < -STEP_UPRIGHT
         swing = z[:, :, 0] > STEP_REF_Z
-        self._ref_swing = swing & (self._rg[:, 2] < -STEP_UPRIGHT)[:, None]
+        self._ref_swing = swing & self._ref_upright[:, None]
         self._ref_plant = (z[:, :, 1] < ROUTE_PLANT_Z) & (v < ROUTE_PLANT_V)
 
     def _dragging(self) -> bool:
@@ -1451,6 +1477,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             "style_residual": -STYLE_RESIDUAL * w * float(np.mean(self._res * self._res)),
             "style_step": 0.25 * w * float(np.exp(-(dz / STYLE_FOOT_Z) ** 2).mean()),
             "style_plant": 0.25 * w * slip,
+            "style_feet": 0.5 * w * float(np.exp(-self._feet_miss() / STYLE_FEET)),
         }
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
@@ -1559,7 +1586,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)
         pose, dz, dg = self._deviation()
         off = pose > ROUTE_CUT_POSE or abs(dz) > ROUTE_CUT_Z or dg > ROUTE_CUT_G
-        off = off or (self.route_style > 0.0 and (self._dragging() or self._left_spot()))
+        off = off or (self.route_style > 0.0 and (
+            self._dragging() or self._left_spot() or self._feet_miss() > FEET_CUT))
         if off and not truncated:
             terminated = True
         self.trace.append(self._stood)

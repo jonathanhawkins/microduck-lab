@@ -23528,3 +23528,14 @@ reference `fig-mo3` slides 21 cm in total against 33, untrained. `route_style`
 now also ends an episode whose planted sole leaves its spot by 3.5 cm; from
 the floor `fig-mo3` trips it 16/16, always at rows 92-96, the landing of the
 last step. `fig-mo4` trains from there.
+
+**The kick (Jonathan, from the clip: "why does that leg kinda kick out so
+awkwardly at the end?").** The 42-46 mm above is NOT a win: the reference
+lifts 23. Upright, `fig-mo3`'s right foot swings 24.6 cm out from the left and
+5.1 cm up, against 14.9 and 2.3 (`fig-mo1`: 19.5 and 2.1). Nothing priced where
+the foot GOES, the height kernel is flat 25 mm off, and with a drag fatal the
+safe step is a big one: a cut for one fault pays for its opposite. Added
+`style_feet` (one foot from the other in pelvis heading, 3 cm kernel) and a
+7 cm cut on it while the route is upright; it ends `fig-mo3` 16/16 at rows
+84-86 and `fig-mo4` (stopped at 1.2M) 16/16 at 86-87, the kick itself.
+`fig-mo5` trains with it. Compare a step to the REFERENCE's, not to zero.

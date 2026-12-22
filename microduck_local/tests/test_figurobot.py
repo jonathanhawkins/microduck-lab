@@ -936,12 +936,26 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
 
     on = at()
     assert on.pop("style_residual") == 0.0
-    assert on == pytest.approx({"style_joint": 0.5, "style_step": 0.25, "style_plant": 0.25})
+    assert on == pytest.approx({"style_joint": 0.5, "style_step": 0.25, "style_plant": 0.25,
+                                "style_feet": 0.5})
     slid, bent = at(dx=0.004), at(elbow=0.5)      # 4 mm in 20 ms = 0.2 m/s
     assert slid["style_plant"] < 0.02 and slid["style_joint"] == on["style_joint"]
     assert bent["style_joint"] < 0.49 and bent["style_plant"] == on["style_plant"]
     # far off is still paid MORE for coming closer (a Gaussian was flat here)
     assert at(elbow=1.0)["style_joint"] - at(elbow=1.5)["style_joint"] > 1e-4
+    # a leg kicked out sideways is a miss of the FEET, graded, wherever it turns
+    kick = m.joint("r_hip_roll_joint").qposadr[0]
+    env._r0, env.step_count = i, 0
+    assert env._ref_upright[i]
+    miss = []
+    for roll in (0.0, 0.1, 0.4):
+        d.qpos[:] = env._rq[i]
+        d.qpos[kick] += roll
+        yaw = np.array([np.cos(0.5), 0, 0, np.sin(0.5)])
+        mujoco.mju_mulQuat(d.qpos[3:7], yaw, d.qpos[3:7].copy())
+        mujoco.mj_forward(m, d)
+        miss.append(env._feet_miss())
+    assert miss[0] < 1e-6 < 0.02 < miss[1] < 0.07 < miss[2]
     # a sole on the floor where the route swings it is a drag, and only there
     at()
     assert not env._dragging()
