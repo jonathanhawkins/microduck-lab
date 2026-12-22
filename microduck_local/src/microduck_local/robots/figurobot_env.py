@@ -273,7 +273,7 @@ def knobs_from_environ(environ=None) -> dict:
     if env.get(KNOB_PREFIX + "LOAD"):
         out["load"] = float(env[KNOB_PREFIX + "LOAD"])
     if env.get(KNOB_PREFIX + "ROUTE"):
-        # "route.json[,residual_scale[,end_row[,tail_steps[,jitter]]]]": the `route` task's reference — one
+        # "route.json[,residual_scale[,end_row[,tail_steps[,jitter[,style]]]]]": the `route` task's reference — one
         # planner route, tracked by phase with a residual on its targets.
         v = env[KNOB_PREFIX + "ROUTE"].split(",")
         out["route"] = v[0]
@@ -285,6 +285,8 @@ def knobs_from_environ(environ=None) -> dict:
             out["route_tail"] = int(v[3])
         if len(v) > 4:      # floor starts: joints scrambled +/- this (rad), settled limp
             out["route_jitter"] = float(v[4])
+        if len(v) > 5:
+            out["route_style"] = float(v[5])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -1269,9 +1271,17 @@ ROUTE_CUT_POSE = 0.40
 ROUTE_CUT_Z = 0.10
 ROUTE_CUT_G = 0.70
 ROUTE_TAIL_STEPS = 50
+#: `route_style`: the per-joint error (rad), sole-height error (m) and planted-
+#: foot speed (m/s) at which each style term falls to 1/e; a reference sole
+#: under `ROUTE_PLANT_Z` and slower than `ROUTE_PLANT_V` counts as planted.
+STYLE_JOINT, STYLE_FOOT_Z, STYLE_SLIP = 0.25, 0.012, 0.05
+ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
 FINISH_S = 8.0
+
+
+_BOX8_ = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 
 
 class FigurobotRouteEnv(FigurobotGetupEnv):
@@ -1300,7 +1310,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
     def __init__(self, *args, route: str | None = None,
                  route_residual: float = 0.5, route_end: int | None = None,
                  route_tail: int = ROUTE_TAIL_STEPS, route_jitter: float = 0.0,
-                 route_rest: float = REST_FILTER,
+                 route_rest: float = REST_FILTER, route_style: float = 0.0,
                  **kwargs):
         kwargs.setdefault("action_filter", 0.3)
         super().__init__(*args, **kwargs)
@@ -1360,6 +1370,58 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         #: again -- another controller, not another reward term. 0 = off.
         self.route_rest = float(route_rest or 0.0)
         self._resting = False
+        #: Pay for moving LIKE the route, not merely near it (0 = off). Why:
+        #: the wide pose kernel (0.10 rad^2 over all joints) let `fig-mo1`
+        #: stand 24/24 with the arms 45-50 deg off the person's at the
+        #: push-off, a 16 mm last step and the feet sliding.
+        self.route_style = float(route_style or 0.0)
+        self._sole_prev = None
+        if self.route_style:
+            self._ref_soles()
+
+    def _soles_now(self) -> tuple[np.ndarray, np.ndarray]:
+        """(lowest, 4th-lowest corner height) and centre xy of both soles."""
+        m, d = self.model, self.data
+        z, xy = np.empty((2, 2)), np.empty((2, 2))
+        for k, g in enumerate(self._style_soles):
+            c = np.sort(d.geom_xpos[g][2] + (_BOX8_ * m.geom_size[g])
+                        @ d.geom_xmat[g].reshape(3, 3)[2])
+            z[k] = c[0], c[3]
+            xy[k] = d.geom_xpos[g][:2]
+        return z, xy
+
+    def _ref_soles(self) -> None:
+        """Per row: the route's own sole heights, and which soles it plants."""
+        m, d = self.model, self.data
+        self._style_soles = [m.geom(n).id for n in ("l_sole", "r_sole")]
+        keep = d.qpos.copy(), d.qvel.copy()
+        z, xy = np.empty((self._rows, 2, 2)), np.empty((self._rows, 2, 2))
+        for i in range(self._rows):
+            d.qpos[:] = self._rq[i]
+            mujoco.mj_kinematics(m, d)
+            z[i], xy[i] = self._soles_now()
+        d.qpos[:], d.qvel[:] = keep
+        mujoco.mj_forward(m, d)
+        v = np.linalg.norm(np.gradient(xy, axis=0), axis=2) / (TRACK_ROW_STEPS * C.CTRL_DT)
+        self._ref_sole_z = z[:, :, 0]
+        self._ref_plant = (z[:, :, 1] < ROUTE_PLANT_Z) & (v < ROUTE_PLANT_V)
+
+    def _style_terms(self) -> dict:
+        w = self.route_style
+        e = self.data.qpos[self.joint_qpos_adr] - self._ref(self._rq)[self.joint_qpos_adr]
+        z, xy = self._soles_now()
+        dz = z[:, 0] - self._ref(self._ref_sole_z)
+        plant = self._ref_plant[int(round(self._row()))]
+        slip = 1.0
+        if self._sole_prev is not None and plant.any():
+            v = np.linalg.norm(xy - self._sole_prev, axis=1) / C.CTRL_DT
+            slip = float(np.exp(-v[plant] / STYLE_SLIP).mean())
+        self._sole_prev = xy
+        return {
+            "style_joint": 0.5 * w * float(np.exp(-(e / STYLE_JOINT) ** 2).mean()),
+            "style_step": 0.25 * w * float(np.exp(-(dz / STYLE_FOOT_Z) ** 2).mean()),
+            "style_plant": 0.25 * w * slip,
+        }
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
     def _row(self) -> float:
@@ -1399,6 +1461,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             self._settle_limp(1.0)
         self._prime_here()
         self._res[:] = 0.0
+        self._sole_prev = None
         self.handed_off = False
         self._resting = False
         self._fin_filt = None
@@ -1421,6 +1484,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             "route_up": 0.3 * float(np.exp(-(dg / ROUTE_G_STD) ** 2)),
             "residual": -0.02 * float(np.mean(self._res * self._res)),
         }
+        if self.route_style:
+            terms.update(self._style_terms())
         rep = self.standing_report()
         self._stood = bool(rep["standing"])
         terms["stand_tail"] = (0.5 if (self._stood and self._row() >= self._rows - 1) else 0.0)

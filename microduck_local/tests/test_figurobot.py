@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -908,3 +909,33 @@ def test_once_IDLE_a_handed_route_env_rests_ARMS_DOWN_and_lets_go_if_it_falls():
     env.handed_off, env._resting = True, True
     env.step(np.zeros(env.nj, np.float32))
     assert not env._resting
+
+
+@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
+    """On the route every style term pays in full; a bent elbow costs only the
+    joints, a sliding planted foot only `style_plant`. Off by default."""
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+
+    kw = dict(route=str(ROUTE_1008), route_end=120, domain_rand=False, obs_noise=False)
+    assert "style_joint" not in FigurobotRouteEnv(**kw)._compute_reward()[1]
+    env = FigurobotRouteEnv(route_style=1.0, **kw)
+    env.reset(seed=0)
+    i = int(np.nonzero(env._ref_plant.all(1))[0][-1])
+    m, d = env.model, env.data
+
+    def at(dx=0.0, elbow=0.0):
+        env._r0, env.step_count = i, 0
+        d.qpos[:] = env._rq[i]
+        mujoco.mj_forward(m, d)
+        env._sole_prev = env._soles_now()[1]
+        d.qpos[0] += dx
+        d.qpos[env.joint_qpos_adr[18]] += elbow
+        mujoco.mj_forward(m, d)
+        return env._style_terms()
+
+    on = at()
+    assert on == pytest.approx({"style_joint": 0.5, "style_step": 0.25, "style_plant": 0.25})
+    slid, bent = at(dx=0.004), at(elbow=0.5)      # 4 mm in 20 ms = 0.2 m/s
+    assert slid["style_plant"] < 0.02 and slid["style_joint"] == on["style_joint"]
+    assert bent["style_joint"] < 0.49 and bent["style_plant"] == on["style_plant"]

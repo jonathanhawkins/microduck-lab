@@ -45,6 +45,9 @@ CONTACTS = {"chest": [(0, 1.72)], "pelvis": [(0, 1.85)],
             "lknee": [(0, 2.25)], "rknee": [(0, 3.02)],
             "lfoot": [(2.62, 99)], "rtoe": [(2.85, 3.50)],
             "rfoot": [(3.62, 4.74), (5.16, 99)]}
+#: The step-in: (sole, lift-off, touch-down, peak clearance m). The person's
+#: foot clears by ~2 % of leg length, which smoothing reduced to 5 mm here.
+STEPS = [("r", 4.76, 5.14, 0.024)]
 W = dict(seg=1.0, hip=1.0, line=0.5, z=30.0, stick=25.0, pen=30.0, lim=8.0, zmp=8.0,
          acc=0.35, reg=0.03, end=3.0, shrink=0.7)
 
@@ -230,6 +233,12 @@ class Retarget:
                 mujoco.mj_jac(m, d, J1, None, c.pos, m.geom_bodyid[c.geom1])
                 mujoco.mj_jac(m, d, J2, None, c.pos, m.geom_bodyid[c.geom2])
                 one(n @ (J2 - J1), c.dist, 0.5 * W["pen"])
+            for s, t0, t1, h in STEPS:
+                x = (self.tc[i] - t0) / (t1 - t0)
+                if 0 < x < 1:
+                    for l in self.sole[s]:             # level, over an arc
+                        p, Jp = self.pt(f"{s}_ankle_roll_link", l)
+                        one(Jp[2], p[2] - h * np.sin(np.pi * x) ** 2, full * W["z"])
             cur, S = {}, []
             for part in CONTACTS:
                 if not self.on(part, i):
