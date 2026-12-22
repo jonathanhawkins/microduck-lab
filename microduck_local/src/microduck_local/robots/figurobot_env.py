@@ -1283,6 +1283,7 @@ STYLE_JOINT, STYLE_FOOT_Z, STYLE_SLIP, STYLE_RESIDUAL = 0.35, 0.012, 0.05, 0.05
 #: that sole on the floor (under `STEP_DRAG_Z`) ends the episode. `fig-mo2`
 #: was paid for sole height and dragged the foot in at 0 mm regardless.
 STEP_REF_Z, STEP_DRAG_Z, STEP_UPRIGHT = 0.015, 0.002, 0.7
+STEP_LATE = 2
 #: ...and a sole the route keeps planted ends it once it has slid this far (m)
 #: from where it was put down. `fig-mo3` slid one 5-6 cm.
 PLANT_SLIDE = 0.035
@@ -1295,6 +1296,9 @@ STYLE_FEET, FEET_CUT = 0.03, 0.07
 #: the pelvis, and `fig-mo7` leaned its chest 22 deg sideways over a pelvis at
 #: 6 where the person's are at 5 and 2.
 STYLE_CHEST = 0.15
+#: `style_heading`: e-fold (rad) of the turn away from the route. `fig-mo10`
+#: turned 40 deg pivoting on its knees; no term read a heading.
+STYLE_HEADING = 0.25
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1441,6 +1445,20 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         ref = self._ref(self._ref_chest)
         return float(np.arctan2(np.linalg.norm(np.cross(now, ref)), now @ ref))
 
+    def _hip_heading(self) -> float:
+        """Heading (rad) of the hip line: defined lying down too."""
+        v = self.data.xanchor[self._hip_line[0]] - self.data.xanchor[self._hip_line[1]]
+        return float(np.arctan2(-v[0], v[1]))
+
+    def _heading_miss(self) -> float:
+        """How far (rad) the robot has turned from the route since the episode
+        began; the start's own heading is free."""
+        r = int(round(self._row()))
+        e = self._hip_heading() - self._ref_heading[r]
+        if self._heading0 is None:
+            self._heading0 = e
+        return float(abs((e - self._heading0 + np.pi) % (2 * np.pi) - np.pi))
+
     def _ref_soles(self) -> None:
         """Per row: the route's own sole heights, and which soles it plants."""
         m, d = self.model, self.data
@@ -1448,6 +1466,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         keep = d.qpos.copy(), d.qvel.copy()
         z, xy = np.empty((self._rows, 2, 2)), np.empty((self._rows, 2, 2))
         feet, chest = np.empty((self._rows, 3)), np.empty((self._rows, 3))
+        self._hip_line = [m.joint(f"{s}_hip_pitch_joint").id for s in "lr"]
+        self._ref_heading = np.empty(self._rows)
         self._chest = m.body("chest_pitch_link").id
         for i in range(self._rows):
             d.qpos[:] = self._rq[i]
@@ -1455,6 +1475,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             z[i], xy[i] = self._soles_now()
             feet[i] = self._feet_now()
             chest[i] = d.xmat[self._chest].reshape(3, 3)[2]
+            self._ref_heading[i] = self._hip_heading()
         d.qpos[:], d.qvel[:] = keep
         mujoco.mj_forward(m, d)
         v = np.linalg.norm(np.gradient(xy, axis=0), axis=2) / (TRACK_ROW_STEPS * C.CTRL_DT)
@@ -1462,12 +1483,17 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._ref_feet, self._ref_chest = feet, chest
         self._ref_upright = self._rg[:, 2] < -STEP_UPRIGHT
         swing = z[:, :, 0] > STEP_REF_Z
-        self._ref_swing = swing & self._ref_upright[:, None]
         self._ref_plant = (z[:, :, 1] < ROUTE_PLANT_Z) & (v < ROUTE_PLANT_V)
+        # A step is a sole in the air while the route is upright, or while the
+        # OTHER foot bears: `fig-mo10` dragged its second foot 15 cm under it
+        # from a crouch, where "upright" never looked.
+        self._ref_swing = swing & (self._ref_upright[:, None] | self._ref_plant[:, ::-1])
 
     def _dragging(self) -> bool:
-        """A sole on the floor where the route is stepping it."""
-        swing = self._ref_swing[int(round(self._row()))]
+        """A sole on the floor where the route is stepping it, and has been for
+        `STEP_LATE` rows: lifting late is not dragging."""
+        r = int(round(self._row()))
+        swing = self._ref_swing[r] & self._ref_swing[max(r - STEP_LATE, 0)]
         return bool(swing.any() and (self._soles_now()[0][swing, 0] < STEP_DRAG_Z).any())
 
     def _left_spot(self) -> bool:
@@ -1501,6 +1527,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             "style_plant": 0.25 * w * slip,
             "style_feet": 0.5 * w * float(np.exp(-self._feet_miss() / STYLE_FEET)),
             "style_chest": 0.5 * w * float(np.exp(-self._chest_miss() / STYLE_CHEST)),
+            "style_heading": 0.5 * w * float(np.exp(-self._heading_miss() / STYLE_HEADING)),
         }
 
     # The phase, in rows (one row = TRACK_ROW_STEPS control steps).
@@ -1543,6 +1570,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._res[:] = 0.0
         self._sole_prev = None
         self._spot = [None, None]
+        self._heading0 = None
         self.handed_off = False
         self._resting = False
         self._fin_filt = None

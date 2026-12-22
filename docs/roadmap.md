@@ -23608,3 +23608,13 @@ the rise (0/44 from the floor); at 3M 44/44, so a frontier that sits still for
 1M steps is not a dead run if the later starts already stand. Left over: the
 right foot is partly dragged in, side lean to 13 deg in the rise (person ~5 or
 less), 43 deg of heading, knees and hips ~25-30 deg late through the rise.
+
+**`fig-mo11` (polish: foot and lean) and why mo10 dragged.** Row by row, two of
+three causes were the setup. (1) The reference lifted the right foot 1.8 cm for
+ONE row; the step is now 4 cm over six (`steps` of `139_16`, still ZMP-inside).
+(2) The drag cut and swing pay only looked while the route is "upright"; a step
+taken from a crouch with the other foot bearing now counts, with 2 rows of
+grace for lateness. (3) Nothing read a HEADING: mo10 turns ~40 deg between rows
+28 and 40, pivoting on its knees to bring the left foot under, and the lean
+peaks right after. `style_heading` (hip line, relative to the start). 4M from
+`fig-mo10`; before training it drags and is cut 44/44 from the floor at row 43.
