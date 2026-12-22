@@ -23598,3 +23598,13 @@ through the plant and rise from 13.3 to 6.4 deg. Slower fits (1.6, 1.9) track a
 degree or two better and stand from LATER only, so 1.3. `fig-mo10` trains on it
 from scratch, 5M, lead 3, style 2. **Look at where a recording ENDS before
 choosing it: the robot has to get from there to its own rest.**
+
+**`fig-mo10` beats `fig-mo5` and is the README clip.** One run from scratch, 5M:
+24/24 stand AND rest holding its own last row (24/24 with the zero-action
+ending too), 23/24 from +/-0.3 rad, 11.7 deg off (12.8), planted slide 5.3 cm
+(7.3). After both feet are down they move 0.7 / 0.9 cm: no last step, no kick,
+ends square, arms 5.7 deg off. Every fall at 1.5M was at one row, the start of
+the rise (0/44 from the floor); at 3M 44/44, so a frontier that sits still for
+1M steps is not a dead run if the later starts already stand. Left over: the
+right foot is partly dragged in, side lean to 13 deg in the rise (person ~5 or
+less), 43 deg of heading, knees and hips ~25-30 deg late through the rise.

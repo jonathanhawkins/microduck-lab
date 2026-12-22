@@ -32,7 +32,7 @@ learned to get up **the way a person does, from motion capture of one**.
 
 | The small one: Figurobot's FR-R1 gets up the way a **person** did, learned from motion capture — push up, knees, plant a foot, rise, step in (real time) |
 |---|
-| ![Figurobot FR-R1 pushing up off the floor, planting a foot, standing and stepping its feet together](docs/media/figurobot-getup.gif) |
+| ![Figurobot FR-R1 pushing up off the floor, bringing one foot then the other under itself, and standing up](docs/media/figurobot-getup.gif) |
 
 ## What's new
 
@@ -831,7 +831,7 @@ doing this one for real.
 
 ## The small one: Figurobot's FR-R1
 
-![Figurobot FR-R1 lying face down, pushing up onto its knees, planting its left foot, rising and stepping the right foot in](docs/media/figurobot-getup.gif)
+![Figurobot FR-R1 lying face down, pushing up onto its knees, planting its left foot, bringing the right in beside it and standing straight up](docs/media/figurobot-getup.gif)
 
 [Figurobot](https://github.com/Figurobot/figurobot_description)'s **FR-R1** is a
 62 cm, 1.36 kg, 27-joint humanoid, published under Apache-2.0 with its gains,
@@ -846,8 +846,8 @@ uv run fetch-robot figurobot        # MJCF + URDF + meshes + the licence
 ### It gets up the way a person does
 
 The clip above is one uncut episode from the lab's own stage, drawn by the
-viewer at real speed: one policy, `fig-mo5`, from face down to standing. The
-motion comes from a real person — clip 140_01 of the
+viewer at real speed: one policy, `fig-mo10`, from face down to standing. The
+motion comes from a real person — clip 139_16 of the
 [CMU motion capture database](http://mocap.cs.cmu.edu/) — in three steps:
 
 1. **Retarget.** One solve over the whole motion keeps the person's limb
@@ -860,33 +860,37 @@ motion comes from a real person — clip 140_01 of the
 
 | from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
 |---|---|---|
-| the retargeted motion alone, no policy | 0/24 | — |
-| **`fig-mo5`** | **24/24** | **24/24** |
-| `fig-mo5`, starting joints scrambled ±0.3 rad | **24/24** | **24/24** |
+| the retargeted motion alone, no policy (44 episodes, joints scrambled ±0.2 rad) | 0/44 | — |
+| **`fig-mo10`** | **24/24** | **24/24** |
+| `fig-mo10`, starting joints scrambled ±0.3 rad | 23/24 | 23/24 |
 
 ```bash
 # from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
 curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5
 uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py \
-    --h5 cmu_2020.h5 --out .cache/figurobot_routes/mocap_140_01_pin.json   # checks its sha256
-MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_140_01_pin.json,0.5,117,75,0.2,2.0 \
-    uv run python -m microduck_local.train --robot figurobot --task route \
+    --clip 139_16 --slow 1.3 --h5 cmu_2020.h5 \
+    --out .cache/figurobot_routes/mocap_139_16_s13.json   # checks its sha256
+export MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_139_16_s13.json,0.5,95,75,0.2,2.0,3
+uv run python -m microduck_local.train --robot figurobot --task route \
     --envs 16 --steps 5000000 --run-name my-getup --adaptive-kl 0.01 --log-std-init -1.0
 uv run export-walk runs/my-getup
-uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
-    .cache/figurobot_routes/mocap_140_01_pin.json zero      # does it move like the person?
+LEAD=3 uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
+    .cache/figurobot_routes/mocap_139_16_s13.json hold      # does it move like the person?
 uv run duck-lab runs/my-getup                              # watch it: localhost:63317
 ```
 
-**The honest limits.** `fig-mo5` was not one run: it is about 8M steps over
-three, the reward tightened between them, and the commands above are its final
-settings — nobody has trained them from scratch in one go yet. It is on average
-**13°** per joint off the person's pose and its arms up to 37° off. It leans
-about 20° sideways as it takes the last step, where the person leans 7°; it
-finishes turned about 30° from where the motion ends; and its planted feet
-slide about 7 cm in all. The last step itself matches: 16 cm out and 23 mm up,
-against 17 and 23. It is one motion, from lying face down in one arrangement.
-And **nothing here has run on an FR-R1**.
+One run from scratch, the 5M steps above. The recording is cut just before the
+person steps their feet wide, and both final foot plants sit at the robot's own
+idle width, so there is no last step to balance: once both feet are down they
+move under 1 cm.
+
+**The honest limits.** It is on average **12°** per joint off the person's pose,
+and its arms up to 41° off. It bends the knees and hips later than the person on
+the way up, leaning up to about 13° sideways where the person is near upright,
+and finishes turned about 40° from where the motion ends. The right foot is
+partly dragged in beside the left rather than lifted clear. It is one motion,
+from lying face down in one arrangement. And **nothing here has run on an
+FR-R1**.
 
 ## `/train`: graphs for brain-training runs
 
