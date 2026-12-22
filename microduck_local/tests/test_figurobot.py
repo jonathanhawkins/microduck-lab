@@ -977,3 +977,27 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         d.qpos[0] += 0.03
         mujoco.mj_forward(m, d)
         assert env._left_spot() is slid
+
+
+def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():
+    """`route_lead` moves the feed-forward only: the phase, the reward's
+    reference and the default (0) are untouched, and the end is held."""
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+
+    kw = dict(route=str(ROUTE_1008), route_end=120, domain_rand=False, obs_noise=False)
+    assert FigurobotRouteEnv(**kw).route_lead == 0.0
+    env = FigurobotRouteEnv(route_lead=3.0, **kw)
+    env.reset(seed=0)
+    env._r0, env.step_count = 40, 0
+    np.testing.assert_allclose(env._ref(env._rf, env.route_lead), env._rf[43])
+    np.testing.assert_allclose(env._ref(env._rq), env._rq[40])
+    env._r0 = env._rows - 1
+    np.testing.assert_allclose(env._ref(env._rf, env.route_lead), env._rf[-1])
+    sent = {}
+    for lead in (0.0, 3.0):
+        env.route_lead = lead
+        env.reset(seed=0)
+        env._r0, env.step_count = 40, 0
+        env.step(np.zeros(27, np.float32))
+        sent[lead] = env.last_action.copy()
+    assert np.abs(sent[3.0] - sent[0.0]).max() > 1e-3

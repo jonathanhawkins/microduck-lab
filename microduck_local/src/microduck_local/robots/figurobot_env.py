@@ -273,7 +273,7 @@ def knobs_from_environ(environ=None) -> dict:
     if env.get(KNOB_PREFIX + "LOAD"):
         out["load"] = float(env[KNOB_PREFIX + "LOAD"])
     if env.get(KNOB_PREFIX + "ROUTE"):
-        # "route.json[,residual_scale[,end_row[,tail_steps[,jitter[,style]]]]]": the `route` task's reference — one
+        # "route.json[,residual_scale[,end_row[,tail_steps[,jitter[,style[,lead]]]]]]": the `route` task's reference — one
         # planner route, tracked by phase with a residual on its targets.
         v = env[KNOB_PREFIX + "ROUTE"].split(",")
         out["route"] = v[0]
@@ -287,6 +287,8 @@ def knobs_from_environ(environ=None) -> dict:
             out["route_jitter"] = float(v[4])
         if len(v) > 5:
             out["route_style"] = float(v[5])
+        if len(v) > 6:
+            out["route_lead"] = float(v[6])
     if env.get(KNOB_PREFIX + "FILTER"):
         out["action_filter"] = float(env[KNOB_PREFIX + "FILTER"])
     out["actuator_force"] = (env.get(KNOB_PREFIX + "MOTOR") or "dc").strip().lower()
@@ -1325,6 +1327,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
                  route_residual: float = 0.5, route_end: int | None = None,
                  route_tail: int = ROUTE_TAIL_STEPS, route_jitter: float = 0.0,
                  route_rest: float = REST_FILTER, route_style: float = 0.0,
+                 route_lead: float = 0.0,
                  **kwargs):
         kwargs.setdefault("action_filter", 0.3)
         super().__init__(*args, **kwargs)
@@ -1389,6 +1392,12 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         #: stand 24/24 with the arms 45-50 deg off the person's at the
         #: push-off, a 16 mm last step and the feet sliding.
         self.route_style = float(route_style or 0.0)
+        #: Rows the feed-forward runs AHEAD of the phase. A mocap reference
+        #: commands the pose of NOW, and the servo, filter and delay deliver it
+        #: ~3 rows (0.12 s) later: with the base held on the route the joints
+        #: miss by 6.7 deg rms at 0 and 3.6 at 3. A planner's `filt` is a
+        #: recorded COMMAND, already early, so its routes keep 0.
+        self.route_lead = float(route_lead or 0.0)
         self._sole_prev = None
         if self.route_style:
             self._ref_soles()
@@ -1484,8 +1493,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
     def _row(self) -> float:
         return min(self._r0 + self.step_count / TRACK_ROW_STEPS, self._rows - 1.0)
 
-    def _ref(self, arr):
-        r = self._row()
+    def _ref(self, arr, lead: float = 0.0):
+        r = min(self._row() + lead, self._rows - 1.0)
         i = int(np.floor(r))
         j = min(i + 1, self._rows - 1)
         w = r - i
@@ -1581,7 +1590,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             return self._finisher_step(action)
         a = np.asarray(action, np.float32)
         self._res = (self._res + self.action_filter * (a - self._res)).astype(np.float32)
-        ff = (self._ref(self._rf) - self.default_pose) / np.asarray(self.robot.action_scale)
+        ff = (self._ref(self._rf, self.route_lead) - self.default_pose) / np.asarray(self.robot.action_scale)
         total = (ff + self.route_residual * self._res).astype(np.float32)
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)
         pose, dz, dg = self._deviation()

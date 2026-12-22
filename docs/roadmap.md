@@ -23539,3 +23539,15 @@ safe step is a big one: a cut for one fault pays for its opposite. Added
 7 cm cut on it while the route is upright; it ends `fig-mo3` 16/16 at rows
 84-86 and `fig-mo4` (stopped at 1.2M) 16/16 at 86-87, the kick itself.
 `fig-mo5` trains with it. Compare a step to the REFERENCE's, not to zero.
+
+**The kick is gone, and the rest was LATENESS (`fig-mo6`, 2.5M on from
+`fig-mo5`, whose run a container restart cut at 1.7M).** Foot 17.5 cm out and
+3.0 up (reference 16.8, 2.3), planted slide 7 cm, 24/24 stand and rest from the
+floor and from +/-0.3 rad. But 13.6 deg off the pose, and the chest leans 16
+deg sideways at the last step where the person leans 7. The robot matches the
+reference of 2-6 rows AGO nearly everywhere: the feed-forward commanded the
+pose of now, and servo, filter and delay deliver it ~3 rows later. With the
+base held on the route, feed-forward alone misses by 6.7 / 5.2 / 4.0 / 3.6 /
+4.0 deg at a lead of 0 / 1 / 2 / 3 / 4 rows. `route_lead` 3 on `fig-mo6`
+UNTRAINED: 13.4 -> 11.3 deg, 12/12 standing. `fig-mo7` trains with it. **A
+recorded pose is not a command: send it as early as the servo is late.**
