@@ -23572,3 +23572,13 @@ the swing (half width 2.9), 1.4 cm outside for the one row where the lift
 starts -- tight, but possible. `fig-mo7` and `fig-mo8` share the lead, and both
 lost `fig-mo5`'s ending, so `fig-mo9` isolates it: `style_chest`, NO lead, 4M
 from `fig-mo5`.
+
+**`fig-mo9`: the lead was not (the only) culprit.** 24/24 stand from the floor
+and from +/-0.3 rad, but 14.7 deg off (`fig-mo5` 12.8), chest still leaning 19
+deg at the last step, foot 18.6 cm out and 3.2 up, planted slide 7.4 cm, and
+holding its own last row it again ends hand on hip (0/24 rest; 24/24 with the
+zero-action ending). So `style_chest` at 1.0 does not buy the lean from
+`fig-mo5` without the lead either, and the ending was lost with the lead alone
+(`fig-mo7`) and with the chest alone (`fig-mo9`). Four continuations of
+`fig-mo5` (mo6-mo9) and none beats it: this clip and economy are spent. Next
+is another recording with an easier last step, not a fifth reward tweak.
