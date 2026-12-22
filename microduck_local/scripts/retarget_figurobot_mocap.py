@@ -3,7 +3,7 @@
     uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py --h5 PATH \
         --out .cache/figurobot_routes/mocap_140_01_rt.json
 
-Source: clip CMU_140_01 (a get-up from lying face down) of the CMU motion
+Source: clips CMU_140_01 and CMU_139_16 (get-ups from lying face down) of the CMU motion
 capture database, in the fitted form Google DeepMind publishes with dm_control
 (`cmu_2020_dfe3e9e0.h5`; the loader there gives its URL and sha256, checked
 here). dm_control's loader states the database "may be copied, modified, or
@@ -33,21 +33,36 @@ from scipy.linalg import solveh_banded
 from microduck_local.robots.figurobot_env import FigurobotGetupEnv
 
 SHA256 = "dfe3e9e0b08d32960bdafbf89e541339ca8908a9a5e7f4a2c986362890d72863"
-CLIP, CLIP_DT = "CMU_140_01", 0.03
+CLIP_DT = 0.03
 #: Rows of the file's 31-body arrays (checked against dm_control's own FK).
 H = dict(root=0, lfemur=1, ltibia=2, lfoot=3, ltoes=4, rfemur=6, rtibia=7, rfoot=8,
          rtoes=9, upperback=12, thorax=13, lowerneck=13, head=15, lhumerus=18,
          lradius=19, lhand=21, rhumerus=25, rradius=26, rhand=28)
-#: Clip seconds each part bears on the floor.
-T0, T1 = 1.50, 5.70
-CONTACTS = {"chest": [(0, 1.72)], "pelvis": [(0, 1.85)],
-            "lhand": [(1.80, 2.95)], "rhand": [(1.80, 2.62)],
-            "lknee": [(0, 2.25)], "rknee": [(0, 3.02)],
-            "lfoot": [(2.62, 99)], "rtoe": [(2.85, 3.50)],
-            "rfoot": [(3.62, 4.74), (5.16, 99)]}
-#: The step-in: (sole, lift-off, touch-down, peak clearance m). The person's
-#: foot clears by ~2 % of leg length, which smoothing reduced to 5 mm here.
-STEPS = [("r", 4.76, 5.14, 0.024)]
+#: Per clip: `t` the seconds used, `end` when the blend into the default stand
+#: begins, `contacts` the clip seconds each part bears on the floor, `steps`
+#: (sole, lift-off, touch-down, peak clearance m), `stance` plants the final two
+#: feet at the robot's OWN default width.
+#: 140_01 lifts a foot by ~2 % of leg length, which smoothing reduced to 5 mm.
+#: Every get-up in the file ENDS with the feet ~60 cm apart, so ending 140_01 in
+#: the default stand needs an invented step-in. 139_16 has both feet under them,
+#: 32 cm apart, on the way up, and steps wide only after: it is cut before that.
+CLIPS = {
+    "140_01": dict(
+        t=(1.50, 5.70), end=4.6, stance=False,
+        contacts={"chest": [(0, 1.72)], "pelvis": [(0, 1.85)],
+                  "lhand": [(1.80, 2.95)], "rhand": [(1.80, 2.62)],
+                  "lknee": [(0, 2.25)], "rknee": [(0, 3.02)],
+                  "lfoot": [(2.62, 99)], "rtoe": [(2.85, 3.50)],
+                  "rfoot": [(3.62, 4.74), (5.16, 99)]},
+        steps=[("r", 4.76, 5.14, 0.024)]),
+    "139_16": dict(
+        t=(1.44, 4.00), end=3.0, stance=True,
+        contacts={"chest": [(0, 1.56)], "pelvis": [(0, 1.70)],
+                  "lhand": [(1.65, 2.10), (2.22, 2.66)], "rhand": [(1.74, 2.36), (2.50, 2.66)],
+                  "lknee": [(0, 2.28)], "rknee": [(0, 2.42)],
+                  "lfoot": [(2.55, 99)], "rtoe": [(2.40, 2.70)], "rfoot": [(2.90, 99)]},
+        steps=[("r", 2.72, 2.88, 0.02)]),
+}
 W = dict(seg=1.0, hip=1.0, line=0.5, z=120.0, stick=100.0, anchor=16.0, pen=30.0, lim=8.0, zmp=10.0,
          acc=0.35, reg=0.03, end=3.0, shrink=0.7)
 
@@ -75,10 +90,12 @@ def hull_offset(p, pts, shrink=0.75):
 
 
 class Retarget:
-    def __init__(self, h5: str, slow: float, hold: float):
+    def __init__(self, h5: str, slow: float, hold: float, clip: str):
+        self.clip = c = CLIPS[clip]
+        self.T0, self.T1 = T0, T1 = c["t"]
         import h5py
         with h5py.File(h5, "r") as f:
-            b = f[f"{CLIP}/walkers/walker_0/body_positions"][()].T
+            b = f[f"CMU_{clip}/walkers/walker_0/body_positions"][()].T
         P = b.reshape(len(b), 31, 3)
         i0, i1 = round(T0 / CLIP_DT), round(T1 / CLIP_DT)
         n_hold = round(hold / (CLIP_DT * slow))
@@ -106,6 +123,10 @@ class Retarget:
             g = m.geom(f"{s}_sole").id
             k = self.corner[g][np.argsort(self.corner[g][:, 2])[:4]]
             self.sole[s] = k[np.argsort(-k[:, 0])]           # front two first
+        d.qpos[3:7], d.qpos[self.jadr] = (1, 0, 0, 0), e.default_pose
+        mujoco.mj_forward(m, d)
+        self.stance = {f"{s}sole{n}": self.pt(f"{s}_ankle_roll_link", l)[0][:2].copy()
+                       for s in "lr" for n, l in enumerate(self.sole[s])}
         by = lambda *names: [g for g in self.geoms if m.body(m.geom_bodyid[g]).name in names]
         self.part = {"chest": by("chest_pitch_link"), "pelvis": by("base_link"),
                      **{f"{s}hand": by(f"{s}_wrist_roll_link") for s in "lr"},
@@ -118,7 +139,7 @@ class Retarget:
         return r.reshape(3, 3)
 
     def on(self, part, i):
-        return any(a <= self.tc[i] <= b for a, b in CONTACTS[part])
+        return any(a <= self.tc[i] <= b for a, b in self.clip["contacts"][part])
 
     def pt(self, body, local=(0, 0, 0)):
         """World point and its 3 x nv Jacobian."""
@@ -166,7 +187,8 @@ class Retarget:
         return q
 
     def end_weight(self, i):
-        x = np.clip((self.tc[i] - 4.6) / (T1 - 4.6), 0, 1)
+        t = self.clip["end"]
+        x = np.clip((self.tc[i] - t) / (self.T1 - t), 0, 1)
         return float(x * x * (3 - 2 * x))
 
     def build(self, q, it, iters):
@@ -235,14 +257,14 @@ class Retarget:
                 mujoco.mj_jac(m, d, J1, None, c.pos, m.geom_bodyid[c.geom1])
                 mujoco.mj_jac(m, d, J2, None, c.pos, m.geom_bodyid[c.geom2])
                 one(n @ (J2 - J1), c.dist, 0.5 * W["pen"])
-            for s, t0, t1, h in STEPS:
+            for s, t0, t1, h in self.clip["steps"]:
                 x = (self.tc[i] - t0) / (t1 - t0)
                 if 0 < x < 1:
                     for l in self.sole[s]:             # level, over an arc
                         p, Jp = self.pt(f"{s}_ankle_roll_link", l)
                         one(Jp[2], p[2] - h * np.sin(np.pi * x) ** 2, full * W["z"])
             cur, S = {}, []
-            for part in CONTACTS:
+            for part in self.clip["contacts"]:
                 if not self.on(part, i):
                     continue
                 s = part[0]
@@ -286,6 +308,10 @@ class Retarget:
             mujoco.mj_jacSubtreeCom(m, d, Jcom[i], 0)
             add([(i, np.concatenate(rows))], np.concatenate(res))
         self.spot = {k: np.mean(v, 0) for k, v in seen.items()}
+        if self.clip["stance"]:                        # the last plants: the default stand's
+            last = {k: (k, self.ncon[k]) for k in self.stance if (k, self.ncon.get(k)) in self.spot}
+            mid = np.mean([self.spot[v] - self.stance[k] for k, v in last.items()], 0)
+            self.spot.update({v: self.stance[k] + mid for k, v in last.items()})
         stat["drift"] = max(((np.ptp(np.array(v), 0).max(), k) for k, v in seen.items() if "sole" in k[0]), default=(0, None))
         for i in range(N):                             # balance, this body's own
             a, b = max(i - 1, 0), min(i + 1, N - 1)
@@ -362,6 +388,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--h5", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--clip", choices=CLIPS, default="140_01")
     ap.add_argument("--slow", type=float, default=1.0, help="robot seconds per clip second (Froude: 0.58)")
     ap.add_argument("--hold", type=float, default=0.5)
     ap.add_argument("--zmp", type=float, default=W["zmp"])
@@ -377,7 +404,7 @@ def main():
             h.update(c)
     if h.hexdigest() != SHA256:
         raise SystemExit("not the published file: sha256 " + h.hexdigest())
-    r = Retarget(a.h5, a.slow, a.hold)
+    r = Retarget(a.h5, a.slow, a.hold, a.clip)
     q = r.solve(a.iters)
     rows = r.rows(q)
     Path(a.out).write_text(json.dumps(rows))

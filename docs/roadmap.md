@@ -23582,3 +23582,19 @@ zero-action ending). So `style_chest` at 1.0 does not buy the lean from
 (`fig-mo7`) and with the chest alone (`fig-mo9`). Four continuations of
 `fig-mo5` (mo6-mo9) and none beats it: this clip and economy are spent. Next
 is another recording with an easier last step, not a fifth reward tweak.
+
+**The new recording, and what was wrong with the old one: CMU 139_16.** All 836
+clips of the file scanned for rises (14; 6 face down). Every one ENDS with the
+feet ~60 cm apart, so finishing `140_01` in this robot's 8 cm idle needed an
+invented 16.8 cm step-in -- the step mo3-mo9 kept failing on was ours, not the
+person's. `139_16` has both feet under it, 32 cm apart, on the way up, and
+steps wide only afterwards: cut there (`--clip 139_16 --slow 1.3`), the final
+feet planted at the default stand's own width. Prone, push up, knees, left foot
+plant, right toe push, right foot in beside it, straight up into the rest pose:
+96 rows, ZMP inside the support on every frame, planted feet move < 1 mm, ends
+`rest`. With ZERO residual it stands from every row from 60 on (from the floor
+it dies at row 49, the left plant). `route_lead` 3 cuts the feed-forward's miss
+through the plant and rise from 13.3 to 6.4 deg. Slower fits (1.6, 1.9) track a
+degree or two better and stand from LATER only, so 1.3. `fig-mo10` trains on it
+from scratch, 5M, lead 3, style 2. **Look at where a recording ENDS before
+choosing it: the robot has to get from there to its own rest.**
