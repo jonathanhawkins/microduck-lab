@@ -846,7 +846,7 @@ uv run fetch-robot figurobot        # MJCF + URDF + meshes + the licence
 ### It gets up the way a person does
 
 The clip above is one uncut episode from the lab's own stage, drawn by the
-viewer at real speed: one policy, `fig-mo10`, from face down to standing. The
+viewer at real speed: one policy, `fig-mo12`, from face down to standing. The
 motion comes from a real person — clip 139_16 of the
 [CMU motion capture database](http://mocap.cs.cmu.edu/) — in three steps:
 
@@ -855,42 +855,44 @@ motion comes from a real person — clip 139_16 of the
    body's support area on every frame. A pose-by-pose copy does not balance.
 2. **Track.** The policy gets the clip's clock and learns only a correction on
    top of the motion. An episode ends when it strays.
-3. **Rest.** The motion ends in the robot's default stand, arms down, and the
-   policy holds it there.
+3. **Rest.** The motion ends in the robot's default stand, arms down. Once it is
+   standing there the correction eases out and it simply holds the pose.
 
 | from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
 |---|---|---|
 | the retargeted motion alone, no policy (44 episodes, joints scrambled ±0.2 rad) | 0/44 | — |
-| **`fig-mo10`** | **24/24** | **24/24** |
-| `fig-mo10`, starting joints scrambled ±0.3 rad | 23/24 | 23/24 |
+| **`fig-mo12`** | **24/24** | **24/24** |
+| `fig-mo12`, starting joints scrambled ±0.3 rad | 23/24 | 23/24 |
 
 ```bash
 # from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
 curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5
 uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py \
     --clip 139_16 --slow 1.3 --h5 cmu_2020.h5 \
-    --out .cache/figurobot_routes/mocap_139_16_s13.json   # checks its sha256
-export MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_139_16_s13.json,0.5,95,75,0.2,2.0,3
+    --out .cache/figurobot_routes/mocap_139_16.json   # checks its sha256
+export MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_139_16.json,0.5,95,75,0.2,2.0,3
 uv run python -m microduck_local.train --robot figurobot --task route \
     --envs 16 --steps 5000000 --run-name my-getup --adaptive-kl 0.01 --log-std-init -1.0
 uv run export-walk runs/my-getup
 LEAD=3 uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
-    .cache/figurobot_routes/mocap_139_16_s13.json hold      # does it move like the person?
+    .cache/figurobot_routes/mocap_139_16.json hold      # does it move like the person?
 uv run duck-lab runs/my-getup                              # watch it: localhost:63317
 ```
 
-One run from scratch, the 5M steps above. The recording is cut just before the
-person steps their feet wide, and both final foot plants sit at the robot's own
-idle width, so there is no last step to balance: once both feet are down they
-move under 1 cm.
+The recording is cut just before the person steps their feet wide, and both
+final foot plants sit at the robot's own idle width, so there is no last step to
+balance. The second foot lifts and lands beside the first, within 5 cm of the
+person's path all the way, and the chest stays 4-7° from theirs through the rise.
 
-**The honest limits.** It is on average **12°** per joint off the person's pose,
-and its arms up to 41° off. It bends the knees and hips later than the person on
-the way up, leaning up to about 13° sideways where the person is near upright,
-and finishes turned about 40° from where the motion ends. The right foot is
-partly dragged in beside the left rather than lifted clear. It is one motion,
-from lying face down in one arrangement. And **nothing here has run on an
-FR-R1**.
+**The honest limits.** `fig-mo12` is a chain of three runs, 13M steps in all, the
+reward and the foot's lift changed between them; the commands above are its
+final settings, and nobody has trained them from scratch in one go yet. (The
+first of the three, 5M from scratch, already stood up 24/24, dragging that
+foot.) It is on average **12°** per joint off the person's pose, its arms up to
+40° off. It keeps its hands down until the second foot lands, where the person's
+trunk is already coming up, swings that foot 16 cm out where theirs goes 12, and
+finishes turned about 20° from where the motion ends. It is one motion, from
+lying face down in one arrangement. And **nothing here has run on an FR-R1**.
 
 ## `/train`: graphs for brain-training runs
 

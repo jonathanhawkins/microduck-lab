@@ -1299,9 +1299,6 @@ STYLE_CHEST = 0.15
 #: `style_heading`: e-fold (rad) of the turn away from the route. `fig-mo10`
 #: turned 40 deg pivoting on its knees; no term read a heading.
 STYLE_HEADING = 0.25
-#: `style_rest`: e-fold (deg off the default legs, arms at half) once the route
-#: is over. `fig-mo12` held its last row 5.1 deg off: `rest` allows 5.
-STYLE_REST = 4.0
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1602,11 +1599,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             terms.update(self._style_terms())
         rep = self.standing_report()
         self._stood = bool(rep["standing"])
-        end = self._stood and self._row() >= self._rows - 1
-        terms["stand_tail"] = 0.5 if end else 0.0
-        if self.route_style:                       # ...and standing in the REST pose
-            off = rep["leg_off_deg"] + 0.5 * rep["arm_off_deg"]
-            terms["style_rest"] = 0.5 * self.route_style * float(np.exp(-off / STYLE_REST)) if end else 0.0
+        terms["stand_tail"] = (0.5 if (self._stood and self._row() >= self._rows - 1) else 0.0)
         return float(sum(terms.values())), terms
 
     def route_done(self) -> bool:
@@ -1639,8 +1632,14 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
     def step(self, action):
         if self.handed_off:
             return self._finisher_step(action)
-        a = np.asarray(action, np.float32)
-        self._res = (self._res + self.action_filter * (a - self._res)).astype(np.float32)
+        a, f = np.asarray(action, np.float32), self.action_filter
+        if self.route_style > 0.0 and self.route_done():
+            # The route ends in the rest stand, so there is nothing left to
+            # correct: ease the residual out. `fig-mo12` held 5.1 deg off it,
+            # and paying for the rest pose (`fig-mo13`) did not move that. Read
+            # every step, so a robot that stops standing gets its policy back.
+            a, f = np.zeros_like(a), REST_FILTER
+        self._res = (self._res + f * (a - self._res)).astype(np.float32)
         ff = (self._ref(self._rf, self.route_lead) - self.default_pose) / np.asarray(self.robot.action_scale)
         total = (ff + self.route_residual * self._res).astype(np.float32)
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)

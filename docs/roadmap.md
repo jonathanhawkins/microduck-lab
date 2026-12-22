@@ -23642,3 +23642,14 @@ bent FORWARD read through a heading: measure a lean only where the body is up.
 Holding its own last row it is 5.1 deg off the default legs, so `rest` (5) is
 0/24; 24/24 with the zero-action ending. `style_rest` pays the default pose once
 the route is over; `fig-mo13`, 2M from `fig-mo12`.
+
+**`fig-mo13` is a NULL; the ending was a controller's job; `fig-mo12` is the
+README clip.** 2M of `style_rest` left the ending at 5.4 deg (5.1) and the slide
+at 10.1 cm (6.0), so the term is gone. The route already ends in the rest stand,
+so there is nothing to correct there: with `route_style` on, once the route is
+done and the robot stands, the residual eases to zero at `REST_FILTER`, and
+comes back if it stops standing. `fig-mo12`, untouched: 24/24 stand and rest,
+23/24 from +/-0.3 rad. On a robot this belongs in the runner that adds the
+route's feed-forward, not in the ONNX. Left over: 16 cm out in the step (12),
+hands down longer than the person's, ~18 deg of heading, and the chain (13M over
+mo10-mo12) has never been run in one go.

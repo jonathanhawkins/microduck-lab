@@ -989,19 +989,23 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         assert env._left_spot() is slid
 
 
-def test_route_STYLE_pays_the_REST_pose_only_once_the_route_is_over():
+def test_route_STYLE_eases_its_residual_out_once_standing_at_the_end():
     from microduck_local.robots.figurobot_env import FigurobotRouteEnv
 
-    env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, route_style=1.0,
-                            domain_rand=False, obs_noise=False)
-    env.reset(seed=0)
-    rest = {"standing": True, "leg_off_deg": 0.0, "arm_off_deg": 0.0}
-    paid = []
-    for row, off in ((env._rows - 2, 0.0), (env._rows - 1, 0.0), (env._rows - 1, 5.0)):
-        env._r0, env.step_count = row, 0
-        env.standing_report = lambda o=off: {**rest, "leg_off_deg": o}
-        paid.append(env._compute_reward()[1]["style_rest"])
-    assert paid[0] == 0.0 and paid[1] == pytest.approx(0.5) and 0.1 < paid[2] < 0.2
+    push = np.full(27, 0.5, np.float32)
+    left = {}
+    for name, row, stands in (("end", -1, True), ("mid", -9, True), ("falling", -1, False)):
+        env = FigurobotRouteEnv(route=str(ROUTE_1008), route_end=120, route_style=1.0,
+                                domain_rand=False, obs_noise=False)
+        env.reset(seed=0)
+        env._r0, env.step_count = env._rows + row, 0
+        real = env.standing_report
+        env.standing_report = lambda: {**real(), "standing": stands}
+        env._res[:] = 0.5
+        for _ in range(8):
+            env.step(push)
+        left[name] = float(np.abs(env._res).max())
+    assert left["end"] < 0.25 and left["mid"] == left["falling"] == pytest.approx(0.5)
 
 
 def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():
