@@ -935,7 +935,18 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         return env._style_terms()
 
     on = at()
+    assert on.pop("style_residual") == 0.0
     assert on == pytest.approx({"style_joint": 0.5, "style_step": 0.25, "style_plant": 0.25})
     slid, bent = at(dx=0.004), at(elbow=0.5)      # 4 mm in 20 ms = 0.2 m/s
     assert slid["style_plant"] < 0.02 and slid["style_joint"] == on["style_joint"]
     assert bent["style_joint"] < 0.49 and bent["style_plant"] == on["style_plant"]
+    # far off is still paid MORE for coming closer (a Gaussian was flat here)
+    assert at(elbow=1.0)["style_joint"] - at(elbow=1.5)["style_joint"] > 1e-4
+    # a sole on the floor where the route swings it is a drag, and only there
+    at()
+    assert not env._dragging()
+    env._ref_swing[i] = (True, False)
+    assert env._dragging()
+    d.qpos[2] += 0.01
+    mujoco.mj_forward(m, d)
+    assert not env._dragging()

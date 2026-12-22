@@ -1274,7 +1274,13 @@ ROUTE_TAIL_STEPS = 50
 #: `route_style`: the per-joint error (rad), sole-height error (m) and planted-
 #: foot speed (m/s) at which each style term falls to 1/e; a reference sole
 #: under `ROUTE_PLANT_Z` and slower than `ROUTE_PLANT_V` counts as planted.
-STYLE_JOINT, STYLE_FOOT_Z, STYLE_SLIP = 0.25, 0.012, 0.05
+#: The joint kernel is LINEAR in the error, exp(-|e|/k): a Gaussian of 0.25 rad
+#: was flat at the 0.7-1.9 rad the arms started off by, so it taught nothing.
+STYLE_JOINT, STYLE_FOOT_Z, STYLE_SLIP, STYLE_RESIDUAL = 0.35, 0.012, 0.05, 0.05
+#: A step is a LIFT: where the upright route swings a sole over `STEP_REF_Z`,
+#: that sole on the floor (under `STEP_DRAG_Z`) ends the episode. `fig-mo2`
+#: was paid for sole height and dragged the foot in at 0 mm regardless.
+STEP_REF_Z, STEP_DRAG_Z, STEP_UPRIGHT = 0.015, 0.002, 0.7
 ROUTE_PLANT_Z, ROUTE_PLANT_V = 0.006, 0.08
 ROUTE_START_PROB = 0.25
 #: After a hand-off, the episode runs on this long (the finisher's own 6 s).
@@ -1404,7 +1410,14 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         mujoco.mj_forward(m, d)
         v = np.linalg.norm(np.gradient(xy, axis=0), axis=2) / (TRACK_ROW_STEPS * C.CTRL_DT)
         self._ref_sole_z = z[:, :, 0]
+        swing = z[:, :, 0] > STEP_REF_Z
+        self._ref_swing = swing & (self._rg[:, 2] < -STEP_UPRIGHT)[:, None]
         self._ref_plant = (z[:, :, 1] < ROUTE_PLANT_Z) & (v < ROUTE_PLANT_V)
+
+    def _dragging(self) -> bool:
+        """A sole on the floor where the route is stepping it."""
+        swing = self._ref_swing[int(round(self._row()))]
+        return bool(swing.any() and (self._soles_now()[0][swing, 0] < STEP_DRAG_Z).any())
 
     def _style_terms(self) -> dict:
         w = self.route_style
@@ -1418,7 +1431,8 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
             slip = float(np.exp(-v[plant] / STYLE_SLIP).mean())
         self._sole_prev = xy
         return {
-            "style_joint": 0.5 * w * float(np.exp(-(e / STYLE_JOINT) ** 2).mean()),
+            "style_joint": 0.5 * w * float(np.exp(-np.abs(e) / STYLE_JOINT).mean()),
+            "style_residual": -STYLE_RESIDUAL * w * float(np.mean(self._res * self._res)),
             "style_step": 0.25 * w * float(np.exp(-(dz / STYLE_FOOT_Z) ** 2).mean()),
             "style_plant": 0.25 * w * slip,
         }
@@ -1528,6 +1542,7 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         obs, reward, terminated, truncated, info = FigurobotWalkEnv.step(self, total)
         pose, dz, dg = self._deviation()
         off = pose > ROUTE_CUT_POSE or abs(dz) > ROUTE_CUT_Z or dg > ROUTE_CUT_G
+        off = off or (self.route_style > 0.0 and self._dragging())
         if off and not truncated:
             terminated = True
         self.trace.append(self._stood)
