@@ -1422,19 +1422,18 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         return z, xy
 
     def _feet_now(self) -> np.ndarray:
-        """Right sole from left sole (forward, left, up) in pelvis heading."""
+        """Right sole from left sole (forward, left, up) in the hip line's
+        heading: a pelvis bent over a crouch has no heading of its own."""
         d = self.data
         l, r = self._style_soles
-        w, x, y, z = d.qpos[self._root_qpos + 3:self._root_qpos + 7]
-        a = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        a = self._hip_heading()
         v = d.geom_xpos[r] - d.geom_xpos[l]
         c, s = np.cos(a), np.sin(a)
         return np.array([c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]])
 
     def _feet_miss(self) -> float:
-        """How far that is from the route's (m); 0 while the route is down,
-        where "heading" means nothing."""
-        if not self._ref_upright[int(round(self._row()))]:
+        """How far that is from the route's (m); 0 until a foot bears for good."""
+        if not self._ref_bearing[int(round(self._row()))]:
             return 0.0
         return float(np.linalg.norm(self._feet_now() - self._ref(self._ref_feet)))
 
@@ -1484,6 +1483,9 @@ class FigurobotRouteEnv(FigurobotGetupEnv):
         self._ref_upright = self._rg[:, 2] < -STEP_UPRIGHT
         swing = z[:, :, 0] > STEP_REF_Z
         self._ref_plant = (z[:, :, 1] < ROUTE_PLANT_Z) & (v < ROUTE_PLANT_V)
+        # From here on some foot is always planted.
+        bare = np.nonzero(~self._ref_plant.any(1))[0]
+        self._ref_bearing = np.arange(self._rows) > (bare[-1] if len(bare) else -1)
         # A step is a sole in the air while the route is upright, or while the
         # OTHER foot bears: `fig-mo10` dragged its second foot 15 cm under it
         # from a crouch, where "upright" never looked.

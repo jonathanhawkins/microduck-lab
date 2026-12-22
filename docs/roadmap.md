@@ -23618,3 +23618,15 @@ grace for lateness. (3) Nothing read a HEADING: mo10 turns ~40 deg between rows
 28 and 40, pivoting on its knees to bring the left foot under, and the lean
 peaks right after. `style_heading` (hip line, relative to the start). 4M from
 `fig-mo10`; before training it drags and is cut 44/44 from the floor at row 43.
+
+**`fig-mo11`: the drag is gone and the kick is back, lower down.** 24/24 stand
+and rest, 23/24 from +/-0.3 rad, 10.8 deg off (11.7), all flat-foot slide 5.0
+cm (17.7), heading 14 deg off (39). But the second foot swings 18.5 cm out where
+the person's goes 12, 4-5 cm up, landing ~3 rows late, and the trunk tilts to
+~40 deg in the crouch (person 26). Same mechanism as `fig-mo3`: a drag made
+fatal is answered with a wide step wherever foot PLACEMENT is not priced, and
+`style_feet` was upright-only. It now counts from the first lasting foot plant,
+measured in the hip line's heading (a pelvis bent over a crouch has none of its
+own: the old frame jumped 25 cm between rows). The reference lift is 3 cm.
+`fig-mo12`, 4M from `fig-mo11`; untrained it is cut 44/44 at rows 43-45, at
+7-8 cm of miss against the limit's 7.
