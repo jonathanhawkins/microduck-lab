@@ -23559,3 +23559,16 @@ earlier. Split by link at 3.2 s, pelvis side lean 6 (person 2), chest 22 over
 it (person 5): `route_up` reads the pelvis and nothing read the chest.
 `style_chest` prices its tilt, yaw-free; `fig-mo7` earns 46 % of it.
 `fig-mo8` trains with it. The README clip is `fig-mo5`.
+
+**`fig-mo8` is NOT better, and `fig-mo5` stays** (4M from `fig-mo7`, chest
+scored, lead 3): 24/24 stand (0/24 rest holding its own last row), 24/24 at
++/-0.3 rad, 11.1 deg off -- the best number of the chain -- and it LOOKS worse.
+The lean is 15 deg (`fig-mo5` 20, person 7), the foot leaves the floor before
+the body is up, swings 19.2 cm (target 16.8), planted slide 9.1 cm (7.3), and
+it ends with the waist 18 deg twisted and a hand on the hip. Mean pose error
+fell while the two things a viewer sees got worse. **The lean is not forced by
+the body**: on the reference the ZMP is 1.3-1.8 cm INSIDE the left sole through
+the swing (half width 2.9), 1.4 cm outside for the one row where the lift
+starts -- tight, but possible. `fig-mo7` and `fig-mo8` share the lead, and both
+lost `fig-mo5`'s ending, so `fig-mo9` isolates it: `style_chest`, NO lead, 4M
+from `fig-mo5`.
