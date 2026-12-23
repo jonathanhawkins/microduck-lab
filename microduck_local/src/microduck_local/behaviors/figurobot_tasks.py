@@ -122,7 +122,8 @@ def _figurobot_route_done(env) -> bool:
 
 FIGUROBOT_ROUTE = Behavior(
     id="figurobot_route",
-    suggest="get up off the floor along the planner's route",
+    # No `suggest`: its route is planned locally (`.cache/`), so a chip would
+    # offer a fresh clone a run that cannot start.
     emoji="🧗",
     title="Get up from the floor (Figurobot FR-R1, route)",
     description="Stand up from lying on the floor, flat-footed, then step the "
