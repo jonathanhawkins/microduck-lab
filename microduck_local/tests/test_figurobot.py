@@ -450,6 +450,7 @@ def test_crouch_pose_mirrors_the_default():
         assert q[J[n]] == pytest.approx(W.DEFAULT_POSE[J[n]], abs=1e-6)
 
 
+@needs_model
 def test_crouch_pose_ARM_means_forward():
     """Direction, not just symmetry: a larger `arm` puts BOTH hands further
     forward along the trunk, read off forward kinematics (the sign bug this
@@ -519,6 +520,7 @@ def test_the_action_filter_makes_doing_nothing_a_RISE_from_a_deep_squat():
     assert stays(1.0) <= 1
 
 
+@needs_model
 def test_lift_gate_is_OFF_by_default_and_scales_tuck_and_flat_by_PELVIS_HEIGHT():
     """`fig-flat9` parked in a floor frog (pelvis 0.05 m, soles flat, gap 0)
     that maxed `tuck` and `flat`. Gated, those potentials are worth pelvis
@@ -539,6 +541,7 @@ def test_lift_gate_is_OFF_by_default_and_scales_tuck_and_flat_by_PELVIS_HEIGHT()
     assert on._phi_flat() == pytest.approx(raw_f * want)
 
 
+@needs_model
 def test_attitude_scaffold_is_OFF_by_default_and_RIGHTS_the_trunk_when_on():
     """The scaffold must touch nothing when off (every earlier run stays
     bit-identical), and when on must turn the trunk TOWARD upright."""
@@ -562,6 +565,7 @@ def test_attitude_scaffold_is_OFF_by_default_and_RIGHTS_the_trunk_when_on():
     assert np.linalg.norm(tau) <= k + 1e-9
 
 
+@needs_model
 def test_IDLE_is_the_default_stance_and_a_wide_stand_is_not_idle():
     """Jonathan's spec: the get-up ends in the robot's own rest stand, not a
     straddle. `idle` sits BESIDE `standing`; a wide flat stand passes
@@ -585,6 +589,7 @@ def test_IDLE_is_the_default_stance_and_a_wide_stand_is_not_idle():
     assert not e.standing_report()["idle"]
 
 
+@needs_model
 def test_home_pose_is_OFF_by_default_SIGNED_and_worth_NOTHING_on_the_floor():
     from microduck_local.robots.figurobot_env import FigurobotGetupEnv
     off = FigurobotGetupEnv(seed=0)
@@ -623,6 +628,7 @@ def test_track_tol_defaults_to_the_old_kernel_and_WIDENS_it_when_set():
     assert wide > narrow
 
 
+@needs_model
 def test_clean_stepping_is_OFF_by_default_and_charges_TOUCHDOWNS_only_upright():
     """`clean` prices the stutter: a touchdown per sole that lands, gated on
     the trunk above CLEAN_ABOVE_Z so the floor phase is never charged."""
@@ -651,6 +657,7 @@ def test_clean_stepping_is_OFF_by_default_and_charges_TOUCHDOWNS_only_upright():
         FE.CLEAN_ABOVE_Z = old
 
 
+@needs_model
 def test_smooth_and_idle_are_OFF_by_default_and_IDLE_pays_only_the_rest_stand():
     """The finisher's two knobs. `smooth` multiplies the joint-velocity and
     action-rate charges; `idle` pays per step in `standing_report()["idle"]`
@@ -680,6 +687,7 @@ def test_smooth_and_idle_are_OFF_by_default_and_IDLE_pays_only_the_rest_stand():
     assert runs["off"]["idle"] == 0.0 and runs["on"]["idle"] == 2.0
 
 
+@needs_model
 def test_a_landing_after_MIN_AIR_steps_is_a_free_STEP_and_a_hop_is_charged():
     """`clean=(touch, slide, min_air)`: the stutter is hops, not steps. A sole
     that was in the air at least `min_air` control steps lands for free; one
@@ -703,6 +711,7 @@ def test_a_landing_after_MIN_AIR_steps_is_a_free_STEP_and_a_hop_is_charged():
     assert old._clean_terms() == (-1.0, 0.0)
 
 
+@needs_model
 def test_STEP_pays_a_real_step_by_the_gap_it_closes_and_ignores_a_flicker():
     """`step=(w, min_air)`: a landing after >= min_air steps of air pays
     w x (gap at lift-off - gap now), signed; a contact flicker pays nothing,
@@ -730,6 +739,7 @@ def test_STEP_pays_a_real_step_by_the_gap_it_closes_and_ignores_a_flicker():
     assert off._step_gain == 0.0
 
 
+@needs_model
 def test_SLIDE_CUT_ends_the_episode_once_the_soles_have_slid_too_far():
     """`slide_cut=(metres, grace)`: off by default; a quiet stand accrues
     ~nothing; past the budget the episode terminates."""
@@ -748,6 +758,7 @@ def test_SLIDE_CUT_ends_the_episode_once_the_soles_have_slid_too_far():
     assert not off.step(np.zeros(off.nj, np.float32))[2]
 
 
+@needs_model
 def test_STEP_min_lift_refuses_a_scoot():
     """A landing after enough air but a 4 mm rise is a scoot, not a step."""
     from microduck_local.robots.figurobot_env import FigurobotGetupEnv, knobs_from_environ
@@ -786,6 +797,7 @@ def test_the_lab_hands_the_riser_to_the_FINISHER_under_ITS_filter():
     assert none.env.action_filter == 0.3
 
 
+@needs_model
 def test_a_TASK_run_of_the_getup_resolves_its_recipe_and_its_finish(tmp_path):
     """`train-walk --robot figurobot --task getup` writes run.json, never
     behavior.json — and the lab looked only at the latter, so the riser was
@@ -814,9 +826,11 @@ def test_a_TASK_run_of_the_getup_resolves_its_recipe_and_its_finish(tmp_path):
 
 
 ROUTE_1008 = Path(".cache/figurobot_routes/lat3_dr_floor1008.json")
+needs_route = pytest.mark.skipif(
+    not (F.ready() and ROUTE_1008.is_file()), reason="planner route not generated here")
 
 
-@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+@needs_route
 def test_the_ROUTE_task_tells_the_policy_its_phase_and_cuts_when_it_strays():
     """The route task: the phase rides in the command slots, the planner's
     targets pass UNCLIPPED as the feed-forward (they exceed +/-4 on a quarter
@@ -847,7 +861,7 @@ def test_the_ROUTE_task_tells_the_policy_its_phase_and_cuts_when_it_strays():
     assert "route_row" in info and "getup" in info
 
 
-@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+@needs_route
 def test_a_HANDED_route_env_steps_the_finishers_action_not_the_planners():
     """After the hand-off the action is the finisher's: no planner feed-forward
     added, the +/-4 clip, its filter, command slots zero — and the lab's Duck
@@ -875,6 +889,7 @@ def test_a_HANDED_route_env_steps_the_finishers_action_not_the_planners():
     assert not env.handed_off and env._act_clip > 4.0
 
 
+@needs_route
 def test_once_IDLE_a_handed_route_env_rests_ARMS_DOWN_and_lets_go_if_it_falls():
     """`idle` never looked at the arms, so the finisher's rest stand held
     them bent 18 deg off (0/12 `rest`). The env's third stage drives zero
@@ -911,7 +926,7 @@ def test_once_IDLE_a_handed_route_env_rests_ARMS_DOWN_and_lets_go_if_it_falls():
     assert not env._resting
 
 
-@pytest.mark.skipif(not ROUTE_1008.is_file(), reason="planner route not generated here")
+@needs_route
 def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
     """On the route every style term pays in full; a bent elbow costs only the
     joints, a sliding planted foot only `style_plant`. Off by default."""
@@ -989,6 +1004,7 @@ def test_route_STYLE_is_full_on_the_route_and_each_term_sees_its_own_fault():
         assert env._left_spot() is slid
 
 
+@needs_route
 def test_route_STYLE_fades_its_residual_out_WITH_the_end_of_the_rise():
     """Not after it: a residual held to the last row and dropped there makes
     the ending three moves. A robot that is not standing gets it back."""
@@ -1017,6 +1033,7 @@ def test_route_STYLE_fades_its_residual_out_WITH_the_end_of_the_rise():
     assert left(lambda e: e._rows - 1, False) == pytest.approx(0.5)
 
 
+@needs_route
 def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():
     """`route_lead` moves the feed-forward only: the phase, the reward's
     reference and the default (0) are untouched, and the end is held."""
