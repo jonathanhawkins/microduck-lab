@@ -152,6 +152,10 @@ def replay_kwargs(run_dir: Path) -> dict[str, Any]:
         ekw = rj.get("env_kwargs")
         ekw = ekw if isinstance(ekw, dict) else {}
         out = {k: ekw[k] for k in REPLAY_KWARGS if k in ekw}
+        # A SHIPPED run carries its motion beside it, by bare name: the path it
+        # trained from is one machine's.
+        if isinstance(out.get("route"), str) and (cand / out["route"]).is_file():
+            out["route"] = str((cand / out["route"]).resolve())
         task = rj.get("task")
         if task:
             out.setdefault("task", str(task))

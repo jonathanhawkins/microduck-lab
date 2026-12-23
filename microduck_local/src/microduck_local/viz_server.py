@@ -3665,11 +3665,8 @@ def env_kwargs_for_task_run(run: Path) -> dict:
     # belong to training, and a preview should show the clean motion.
     # One definition, shared with `render-rollout`: `run_record.REPLAY_KWARGS`.
     # Two consumers each had this bug and each would have been fixed alone.
-    from .run_record import REPLAY_KWARGS
-    for key in REPLAY_KWARGS:
-        if key in ekw and key not in kw:
-            kw[key] = ekw[key]
-    return kw
+    from .run_record import replay_kwargs
+    return {**replay_kwargs(run), **kw}
 
 
 def env_kwargs_for_policy_path(path: str | None) -> dict:
