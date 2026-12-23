@@ -1056,3 +1056,40 @@ def test_route_LEAD_commands_the_pose_the_servo_will_reach_and_nothing_else():
         env.step(np.zeros(27, np.float32))
         sent[lead] = env.last_action.copy()
     assert np.abs(sent[3.0] - sent[0.0]).max() > 1e-3
+
+
+SHIPPED = Path(__file__).resolve().parents[1] / "policies" / "figurobot_getup"
+
+
+def test_the_SHIPPED_getup_names_no_machines_path_and_finds_its_motion():
+    """It is played on machines that never trained it."""
+    import json
+    from microduck_local.run_record import replay_kwargs
+
+    assert json.loads((SHIPPED / "run.json").read_text())["env_kwargs"]["route"] == "route.json"
+    assert b"/home/" not in (SHIPPED / "policy.onnx").read_bytes()
+    kw = replay_kwargs(SHIPPED / "policy.onnx")
+    assert Path(kw["route"]) == SHIPPED / "route.json"
+    assert kw["route_lead"] == 3.0 and kw["route_style"] == 2.0
+
+
+@needs_model
+def test_the_SHIPPED_getup_stands_up_and_ends_at_REST_in_the_labs_own_env():
+    import onnxruntime as ort
+    from microduck_local import viz_server as vs
+    from microduck_local.robots.figurobot_env import FigurobotRouteEnv
+
+    kw = vs.env_kwargs_for_policy_path(str(SHIPPED / "policy.onnx"))
+    assert kw.pop("task") == "route"
+    assert kw["actuator_force"] == "dc"
+    env = FigurobotRouteEnv(**kw, domain_rand=False, obs_noise=False)
+    pol = ort.InferenceSession(str(SHIPPED / "policy.onnx"))
+    name = pol.get_inputs()[0].name
+    obs, _ = env.reset(seed=0, options={"family": "floor"})
+    assert not env.standing_report()["standing"]
+    done = False
+    while not done:
+        obs, _, term, trunc, _ = env.step(pol.run(None, {name: obs[None].astype(np.float32)})[0][0])
+        done = term or trunc
+    rep = env.standing_report()
+    assert rep["standing"] and rep["rest"]

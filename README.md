@@ -865,6 +865,16 @@ motion comes from a real person — clip 139_16 of the
 | **`fig-mo12`** | **24/24** | **24/24** |
 | `fig-mo12`, starting joints scrambled ±0.3 rad | 23/24 | 23/24 |
 
+**Play it.** The policy and its motion are in the repo:
+
+```bash
+# from microduck_local/, with duck-viewer running (`npm run dev`)
+uv run fetch-robot figurobot                        # once
+uv run duck-lab --fresh policies/figurobot_getup    # watch it: localhost:63317
+```
+
+**Train your own:**
+
 ```bash
 # from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
 curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5

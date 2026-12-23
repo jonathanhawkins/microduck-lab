@@ -1,0 +1,67 @@
+{
+  "run_name": "fig-mo12",
+  "envs": 16,
+  "steps": 4000000,
+  "robot": "figurobot",
+  "contract": {
+    "id": "figurobot-fr-r1-90-v0",
+    "robot": "figurobot",
+    "obs_dim": 90,
+    "act_dim": 27,
+    "rate_hz": 50.0,
+    "slots": [
+      [
+        "base_ang_vel",
+        0,
+        3
+      ],
+      [
+        "projected_gravity",
+        3,
+        6
+      ],
+      [
+        "twist_cmd",
+        6,
+        9
+      ],
+      [
+        "joint_pos_rel",
+        9,
+        36
+      ],
+      [
+        "joint_vel",
+        36,
+        63
+      ],
+      [
+        "last_action",
+        63,
+        90
+      ]
+    ],
+    "deploy": "this repo's own 90-float layout, built only from the IMU and the 27 encoders the robot has; Figurobot publishes no policy and NOTHING here has run on an FR-R1"
+  },
+  "task": "route",
+  "pinned_command": false,
+  "seed": 0,
+  "env_kwargs": {
+    "domain_rand": true,
+    "obs_noise": true,
+    "route": "route.json",
+    "route_residual": 0.5,
+    "route_end": 95,
+    "route_tail": 75,
+    "route_jitter": 0.2,
+    "route_style": 2.0,
+    "route_lead": 3.0,
+    "actuator_force": "dc"
+  },
+  "microduck_rl_sha": "badc4e7",
+  "init_from": "runs/fig-mo11",
+  "log_std_init": -1.0,
+  "log_std_max": -0.5,
+  "adaptive_kl": 0.01,
+  "target_kl": null
+}
