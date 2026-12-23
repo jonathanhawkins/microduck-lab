@@ -462,7 +462,7 @@ def spec():
         # A 1.36 kg body: the duck's (0.8 kg) +/-0.3 m/s shove is the nearer
         # mass, and the G1's 0.4 would be a 34 kg number on a toy.
         push_vel_range=(-0.3, 0.3),
-        lab_spacing_m=0.9,
+        lab_spacing_m=0.843,   # 3.522 x the 0.2393 m it measures at STAND
         sole_tol=0.001,
         ground_tol=0.005,
         noise_gyro=NOISE_ANG_VEL,
