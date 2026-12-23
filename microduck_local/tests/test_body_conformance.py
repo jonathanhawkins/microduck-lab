@@ -21,7 +21,7 @@ architecture-scale version of the mistake `AGENTS.md` warns about most. So:
     ROBOTS   every id in the registry — the scene compiles, the names
              resolve, the numbers agree, it attaches beside a duck, its
              stage pitch matches its measured width, the viewer can see it
-    WALKERS  `isinstance(body, RobotSpec)` — feet, gyro, base body, com
+    WALKERS  `kind == "legged"` (a `RobotSpec`) — feet, gyro, base body, com
              bodies, rig joints, the mirror, the env's observation width,
              the shipped-idle hold, the open-loop topple, the exporter
     WHEELED  `kind == "wheeled"` — it holds its arm where it was put, and
@@ -75,7 +75,6 @@ from microduck_local.robots.body import (
     LAB_PITCH_RATIO,
     widest_horizontal_extent_m,
 )
-from microduck_local.robots.spec import RobotSpec
 from microduck_local.train import env_class
 
 # The lab's stage pitch per body is `LAB_PITCH_RATIO` on the body's measured
@@ -158,7 +157,9 @@ def _params(predicate=None):
     """
     out = []
     for rid in sorted(S.registry()):
-        if predicate is not None and not predicate(_resolved(S.get(rid))):
+        # Never RESOLVED here: that opens the download, and on a machine without
+        # it the raise stopped collection, so CI ran no test at all.
+        if predicate is not None and not predicate(S.get(rid)):
             continue
         reason = f"{rid} assets missing — {_hint(rid)}"
         out.append(pytest.param(
@@ -168,8 +169,8 @@ def _params(predicate=None):
 
 #: Every body. The cases over this list must be answerable without feet.
 ROBOTS = _params()
-#: The bodies the WALKING env can walk — `RobotSpec`'s own first line.
-WALKERS = _params(lambda b: isinstance(b, RobotSpec))
+#: The bodies the WALKING env can walk: every `RobotSpec` says "legged".
+WALKERS = _params(lambda b: b.kind == "legged")
 #: Wheeled bodies: a base that cannot pitch and an arm instead of a gait.
 WHEELED = _params(lambda b: b.kind == "wheeled")
 #: Level-0 bodies read straight out of an MJCF (`robots/mjcf_body.py`): no
@@ -733,7 +734,8 @@ def test_the_shipped_hold_policy_keeps_the_body_up_for_two_seconds(robot):
 #: case can no longer show those assertions biting for it — so the honest
 #: reading of a green settle test on `asimov1` is "it did not fall", not
 #: "the assertions were proven to catch a fall".
-HOLDS_OPEN_LOOP = frozenset({"asimov1"})
+#:   figurobot 2.0 s, base z 0.305, gravity_z -1.000: the same reading applies.
+HOLDS_OPEN_LOOP = frozenset({"asimov1", "figurobot"})
 
 
 @pytest.mark.parametrize("robot", WALKERS)

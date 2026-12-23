@@ -238,7 +238,46 @@ def _pass_through_command_dims(venv, spec) -> None:
 LOG_STD_MAX = -0.5
 
 
-def _log_std_cap_callback_cls(BaseCallback):
+class _AdaptiveLR:
+    """A picklable constant schedule whose value the adaptive-KL update moves
+    (`model.save` pickles `lr_schedule`; a closure over the model drags the
+    logger's lock along and crashes the first snapshot)."""
+
+    def __init__(self, lr: float):
+        self.lr = float(lr)
+
+    def __call__(self, _progress: float) -> float:
+        return self.lr
+
+
+def _install_adaptive_kl(model, desired: float,
+                         lo: float = 1e-5, hi: float = 1e-2) -> None:
+    """rsl_rl's adaptive learning rate, applied once per PPO update (rsl_rl
+    adapts per minibatch; per update is coarser and still bounds the step).
+    `train()` records `train/approx_kl` before `learn()` dumps the logger, so
+    it is read straight after the base update returns. Done by swapping the
+    instance's class rather than assigning `model.train`, so nothing
+    unpicklable lands in the attributes `model.save` serialises."""
+    sched = _AdaptiveLR(model.lr_schedule(1.0))
+    model.lr_schedule = sched
+    base = type(model)
+
+    class KLAdaptive(base):
+        def train(self):
+            super().train()
+            kl = self.logger.name_to_value.get("train/approx_kl")
+            if kl is None:
+                return
+            if kl > 2.0 * desired:
+                sched.lr = max(lo, sched.lr / 1.5)
+            elif kl < 0.5 * desired:
+                sched.lr = min(hi, sched.lr * 1.5)
+            self.logger.record("train/adaptive_lr", sched.lr)
+
+    model.__class__ = KLAdaptive
+
+
+def _log_std_cap_callback_cls(BaseCallback, cap: float = LOG_STD_MAX):
     class LogStdCap(BaseCallback):
         def _on_step(self) -> bool:
             return True
@@ -246,7 +285,7 @@ def _log_std_cap_callback_cls(BaseCallback):
         def _on_rollout_end(self) -> None:
             import torch
             with torch.no_grad():
-                self.model.policy.log_std.data.clamp_(max=LOG_STD_MAX)
+                self.model.policy.log_std.data.clamp_(max=cap)
 
     return LogStdCap
 
@@ -304,6 +343,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--run-name", default=time.strftime("walk-%Y%m%d-%H%M%S"))
     ap.add_argument("--device", default="cpu", choices=("cpu", "mps"))
     ap.add_argument("--seed", type=int, default=0)
+    # Exploration noise is a fraction of the ACTION, and what an action does
+    # depends on the body. On the 1.36 kg Figurobot, zero-mean Gaussian
+    # actions at the default cap's std 0.6 knock a robot that stands from a
+    # squat 9/16 times down to 0/16 — it cannot hold anything still long
+    # enough to be paid for it — while std 0.1 keeps 8/16. A 32 kg Asimov
+    # low-passes the same noise through its own inertia. So a small body
+    # starts, and is capped, quieter.
+    # rsl_rl — the official stack this trainer's lr is "matched to" — pairs
+    # lr 1e-3 with a KL-ADAPTIVE schedule (desired_kl 0.01); SB3 has none, so
+    # the flat 1e-3 is only half the recipe. On the Figurobot get-up every
+    # run's per-update approx_kl read 0.3-58 from the first update (2000 at
+    # worst) against ~0.01 healthy, and the mean action ran away to -124,000.
+    # Off by default: every other body's numbers were measured without it.
+    ap.add_argument("--adaptive-kl", type=float, default=None, metavar="KL",
+                    help="rsl_rl's schedule: after each update, lr /= 1.5 if "
+                         "approx_kl > 2 KL, lr *= 1.5 if < KL/2 (1e-5..1e-2)")
+    ap.add_argument("--target-kl", type=float, default=None,
+                    help="SB3's hard stop: end an update's epochs once "
+                         "approx_kl > 1.5x this")
+    ap.add_argument("--log-std-init", type=float, default=0.0,
+                    help="initial per-dim action log-std (fresh runs only)")
+    ap.add_argument("--log-std-max", type=float, default=LOG_STD_MAX,
+                    help=f"cap on the action log-std, bound on load and every "
+                         f"rollout (default {LOG_STD_MAX})")
     ap.add_argument("--init-from", default=None,
                     help="warm-start from an existing run dir (fine-tune)")
     ap.add_argument("--no-domain-rand", action="store_true")
@@ -497,7 +560,7 @@ def main() -> None:
         # load, not only per rollout.
         import torch as _torch
         with _torch.no_grad():
-            model.policy.log_std.data.clamp_(max=LOG_STD_MAX)
+            model.policy.log_std.data.clamp_(max=args.log_std_max)
         model.batch_size = batch
         # A warm start polishes; it does not explore from nothing. The flat
         # 1e-3 that trains a policy from scratch wrecks a cloned one.
@@ -513,7 +576,7 @@ def main() -> None:
             policy_kwargs=dict(
                 net_arch=dict(pi=[512, 256, 128], vf=[512, 256, 128]),
                 activation_fn=torch.nn.ELU,
-                log_std_init=0.0,
+                log_std_init=args.log_std_init,
             ),
             n_steps=N_STEPS, batch_size=batch, n_epochs=5,
             # Matched to the official stack's rsl_rl cfg (entropy 0.01,
@@ -550,6 +613,8 @@ def main() -> None:
         "pinned_command": is_pinned_command(args.task),
         "seed": args.seed, "env_kwargs": env_kwargs,
         "microduck_rl_sha": git_sha, "init_from": args.init_from,
+        "log_std_init": args.log_std_init, "log_std_max": args.log_std_max,
+        "adaptive_kl": args.adaptive_kl, "target_kl": args.target_kl,
     }
     (out / "run.json").write_text(json.dumps(run_meta, indent=2))
     # ...and the record a PERSON reads (run_record.py). Written before the
@@ -574,7 +639,7 @@ def main() -> None:
     # no PPO math moves.
     from .robots import spec as _spec
     callbacks = [checkpoints, _penalty_sign_callback_cls(BaseCallback)(),
-                 _log_std_cap_callback_cls(BaseCallback)()]
+                 _log_std_cap_callback_cls(BaseCallback, args.log_std_max)()]
     if args.snap_steps > 0:
         # Makes the run WATCHABLE: the lab tails progress.jsonl for the card
         # and loads live.onnx onto the 🎓 trainee as it improves.
@@ -590,6 +655,10 @@ def main() -> None:
                         (_spec.get(args.robot).obs_dim,))[0]),
             # SB3 keeps the loaded count when reset_num_timesteps is False.
             start_steps=int(model.num_timesteps) if args.init_from else 0))
+    if args.target_kl is not None:
+        model.target_kl = args.target_kl
+    if args.adaptive_kl is not None:
+        _install_adaptive_kl(model, args.adaptive_kl)
     model.learn(
         total_timesteps=args.steps,
         callback=with_phase_callbacks(callbacks, BaseCallback),

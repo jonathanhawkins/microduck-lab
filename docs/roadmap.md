@@ -22565,3 +22565,1104 @@ never fire on ANY non-duck body, because `handoff_due` read the duck-only
 `env.behavior.handoff_fn` and fell through to the backflip rotation gate —
 so the flag was accepted, the render completed, and the mp4 showed the
 unhanded behaviour.
+
+## Track 15 — Figurobot FR-R1 gets up: the Asimov lessons on a 1.36 kg body — OPEN (2026-12-19)
+
+**The body.** [Figurobot/figurobot_description](https://github.com/Figurobot/figurobot_description)
+FR-R1: 27 joints, 1.361 kg (MuJoCo reads 1.36075), stands 0.54 m to the
+head. Apache-2.0, so it could be vendored — it is FETCHED anyway, at sha
+`396383b`, because its meshes are Git LFS: `robots/figurobot.py` pins every
+file by the sha256 the LFS pointer publishes, refuses a pointer that arrives
+in place of a mesh BY NAME, and prints the licence. `uv run fetch-robot
+figurobot`. Servos are injected from the README's own per-group kp/kd and
+effort/velocity table with a `dc` speed-torque envelope (stall = effort, zero
+torque at the rated speed). The default stance holds open loop with zero
+action (base 0.306, head 0.543, still at 6 s) — trap 7 again: "legged bodies
+topple" is not a fact about legs. No vendor policy is published, so the
+90-float observation is OURS (`CONTRACT_ID figurobot-fr-r1-90-v0`) and says so.
+
+**Where it stands.** The get-up env (`robots/figurobot_env.py`) carries the
+Asimov lessons (one `is_standing` used by every scorer, contact-based, no
+best-so-far terms, settled spawns, zero-action floor priced) and the run
+records in `runs/fig-*` say what each run found. Rises from a DEEP SQUAT
+(`fig-f1`: 22/24 rises, 20/24 stays). Sits up from the floor from any
+orientation (`fig-floor1`: 11/12 upright sits) but rises **0/24** from flat.
+The route between is the open problem; see "the floor" below.
+
+### What a 1.36 kg body changes — five measured faults, none of them the reward
+
+1. **Exploration noise knocks it over.** Zero-mean Gaussian actions at
+   PPO's std 0.6 (the trainer's cap) take squats that stand 9/16 with no
+   noise down to **0/16**; std 0.1 keeps 8/16. A 32 kg Asimov low-passes
+   50 Hz white noise through its own inertia; this robot does not.
+2. **PPO diverged on every run.** Per-update `approx_kl` read **0.3-58**
+   from the first update (2000 at worst) on every run on this body, against
+   ~0.01 healthy. The trainer's comment says its lr 1e-3 is "matched to the
+   official stack's rsl_rl cfg" — but rsl_rl pairs it with a KL-ADAPTIVE
+   schedule (desired_kl 0.01) and SB3 has none. `train.py --adaptive-kl
+   0.01` (opt-in; other bodies' numbers were measured without it) holds KL
+   at ~0.01. Shrinking the std instead made it WORSE: at std 0.14 every
+   small step of the mean is a large KL and the lr collapsed to 1.5e-5.
+3. **A saturated output was free.** The base env feeds the RAW action back
+   as `last_action` and clips only what it applies; the Figurobot env had no
+   `over_clip_penalty`. `fig-rc1` emitted a deterministic **-328** on its
+   first step and **-124,000** five steps later. The Asimov get-up recorded
+   the same omission; it is now on this task too (`W_OVER_CLIP`, exactly
+   zero inside the clip).
+4. **Zero action SNAPS; a light robot needs it to EASE.** Snapping the servo
+   targets from a deep squat to the stance rises 8/16 and keeps 5/16;
+   easing them through an action EMA (`action_filter` 0.1, tau ~0.2 s)
+   keeps **13/16**, and under std-0.6 exploration noise still rises 10/12
+   where unfiltered it rises 1/12. The filter STATE is what `last_action`
+   reports, so the policy stays Markov — and a robot running it must run
+   the same filter. Recorded as `action_filter` in run.json.
+5. **Two pose-helper bugs that every symmetry test passed.** `crouch_pose`
+   pinned the ankle at its limit for every depth, so shallow squats fell
+   0/48 under zero action — fixed by following the stance's own
+   ankle:knee ratio. And it wrote `-arm` to the left shoulder, so every
+   "arms forward" squat swung its arms BACK into the stop; the mirror test
+   passed because it checked symmetry, not direction.
+   `test_crouch_pose_ARM_means_forward` reads the hands' positions off
+   forward kinematics, A/B'd against the planted sign flip.
+
+### The anchor, and the trap in the scorer
+
+`scripts/probe_figurobot_crouch.py` prices zero action by squat depth. The
+first "anchor" was illusory: `t_rise 0.00s` in every rise meant the squats
+that "rose" had STARTED above the bar. Only the deep band (knee 1.5-1.8) is a
+squat that has to be risen from, and only the eased controller does it
+(13/16). `fig-f1` trained there; `fig-f2` (squats tipped 0-45 deg) was a
+null (2/24 = zero action), and a render said why — **a squat tipped even
+10 deg ends LYING FLAT after its settle** (head 0.047 m), so that rung held
+solved squats plus the whole floor problem and nothing between.
+
+### The floor
+
+`fig-floor1` (all fixes, warm from `fig-f1`, 5.2 M steps) sits up from
+face down, side and back 11/12 and stops there. The sit is a dead end on
+this body, by geometry: dorsiflexion is capped at **0.58 rad**, so even the
+deepest feet-flat squat leaves the pelvis ~6 cm behind the ankle and 0.19 m
+up, and a robot sitting at 0.02 m cannot get its mass over its feet. Tall
+and half kneels tip flat in every variant tried (the knee contact is short
+and round). What DOES hold is a **hands-and-feet pike** (lean past 1.2 rad,
+straight arms; head 0.19-0.23 m on two soles and two hands; the same fold
+with the arms short lands on its head at 0.055 m), and
+**bear (knee 1.8, lean 1.2) -> lean 0.6 -> stance stands 8/8 open loop**
+while easing straight to the stance from the bear stands 0/8. Hand-scripted
+pike -> bear pushes are 0/144: the 0.4 N·m shoulders cannot move a loaded
+arm, and the frames show the robot as a rigid table. So the route is a
+LEAN ladder, priced first: eased zero action stays **11/12 at lean
+0.3-0.6, 3/12 at 0.6-0.9, 0/12 at 0.9-1.2**, and from 1.2 the spawns are on
+hands and feet (`crouch_lean` / `pike_lean`, knobs CROUCH's 6th-7th values
+and PIKE).
+
+### Results, and what the lean ladder settled (2026-12-19)
+
+| policy | spawns (paired, noise + DR + delay, dc, EMA 0.1) | eased zero action | policy |
+|---|---|---|---|
+| `fig-lean1` (`--pick`) | deep squat, knee 1.5-1.8, lean 0.3-0.9, 24 eps | 11/24 stay | **16/24 stay**; of 15 that start below the bar, 7 rise and all 7 stay |
+| `fig-lean1` by lean band, 16 eps each | 0.3-0.6 / 0.6-0.9 / 0.9-1.2 / pike | 15 / 2 / 0 / 0 | 15 / **6** / 0 / 0 |
+| `fig-floor1` | flat on back, front or side, 12 eps | 0 sits | **upright sit 8-11/12** (head 0.25, upright 0.97), **0/24 stand** |
+
+Rendered: from a deep squat it rises to a still stand in ~1 s; from the floor
+it sits up in ~1 s from any side and holds a split-leg sit to the buzzer.
+
+**Nulls, each with its number:** the pike rungs (`fig-lean2`, 0/16 at every
+lean >= 0.9, = zero action); CEM over symmetric 3-keyframe open-loop
+trajectories from the pike (640 rollouts, with and without the filter, 0/12
+held out — the feet cannot be walked in under a loaded pike symmetrically);
+the turned-out FROG squat. That last one is the most interesting thing found:
+a CEM over turn-out poses found a squat held on the **soles alone with the
+pelvis 2.5 cm off the floor** (hip yaw 1.47, ankle roll -1.57, knee 1.08 —
+the ankle-ROLL axis carries the shin tilt the 0.58 rad pitch axis cannot),
+which is sit height on feet only. But it does not hold under domain
+randomisation (0/8), every pose 0.2-0.7 of the way from it to the stance
+collapses to a sit while 0.8 is already standing (a cliff, not a ladder), and
+CEM over frog -> stand trajectories reaches a sit and no further (0/12).
+
+**Next, in order of expected value:**
+1. **Asymmetric routes.** Every search here was mirror-symmetric. Walking the
+   feet in under a pike one at a time, or a half-kneel reached by rolling
+   onto one hip, are both outside every space searched. A one-leg-at-a-time
+   keyframe search from the pike is the cheapest next probe.
+2. **The frog squat as a TRAINED rung.** It exists at sit height; it is
+   fragile, not absent. A policy holding it actively (rather than open loop)
+   under DR is the measurement that decides whether the sit is really a dead
+   end.
+3. Only then more reward: the economy was never the blocker here — every
+   rung that had an anchor learned, every one without one did not.
+
+All three settled the same way the Asimov's did: **price the do-nothing
+policy on the rung before training it**. Every null in this track is a rung
+where it scored 0.
+
+### The floor, second pass: the body CAN get up; no policy here has learned to (2026-12-19)
+
+**Three signed shaping terms, three nulls.** Each is opt-in and OFF by
+default (`MICRODUCK_FIGUROBOT_TUCK` / `LOAD` / `NARROW`), and each is tested
+for zero-when-off and W x (Phi_end - Phi_start) when on.
+
+| run | added | from the floor (24 paired eps, DR + noise + delay) | what it found instead |
+|---|---|---|---|
+| `fig-tuck1` | mass-over-feet potential, 30 | 0/24 = zero action | the MIDDLE SPLIT: soles 0.556 m apart, pelvis 2.5 cm up, 92-94 % of the weight on the soles. This is the "frog squat" above, now reached from the floor |
+| `fig-load1` | + weight-on-soles potential, 30 | 0/24 | every episode ends in the split (feet 0.60-0.66 m, load 0.8-0.97). The split satisfies both terms |
+| `fig-narrow1` | + feet-together potential, 30 (stopped at 2.6 M) | — | narrow held at -17/episode; the split out-earned it |
+
+The split is a dead end by arithmetic, not reward: 0.28 m legs cannot lift a
+pelvis between feet 0.56 m apart without the feet sliding in.
+
+**A closed-loop controller gets up.** `scripts/mpc_figurobot_route.py` is
+predictive sampling. It runs 40 noisy 4-knot plans over a 0.6 s horizon,
+replans from the TRUE state every 40 ms, and steps the env's own model and
+`dc` envelope. Every open-loop search here (symmetric or per leg, from the
+floor, the pike or the split) returned a sit. This controller:
+
+- reached a turned-out plié ON THE SOLES from 2 of 11 floor spawns (pelvis
+  0.23-0.24 m, upright 0.94, soles carrying 94-100 %) and stood from it;
+- from `fig-floor1`'s own straddle sits, stood 8 of 18 times (7 of 12 in the
+  last batch). Every success started from the STRADDLE (feet 0.42 m apart),
+  not from the narrow sits;
+- stood 3 of 3 times against a domain-randomised plant it does not model
+  (`--real-dr`), so the route is not a planner artefact;
+- does it with the action filter in its loop at β 0.3, though at β 0.1 it
+  cannot even keep the plié. The 0.1 that the squat anchor needed is too
+  slow for the floor.
+
+The move is a launch out of the straddle into a fore-and-aft split, with the
+feet sliding on their edges while the soles carry nothing (load 0.00 for
+~0.3 s). It then walks the split closed into a stand. The controller's own
+balance after that is a flail, and it falls a second or two later.
+`runs/_renders/figurobot_floor_to_stand_hybrid.mp4` shows `fig-floor1`
+sitting up from the floor, then the controller standing from that exact sit
+(max joint discontinuity at the cut 0.003 rad). **It is labelled per frame:
+the second half is a privileged sim-only planner, not a policy.**
+
+**Training from the controller's states learned the top of the route and
+never the launch.** The controller's states became a spawn family
+(`MICRODUCK_FIGUROBOT_STATES`, `_spawn_from_bank`). The bank records the
+servo targets the controller held, so a spawn starts with its momentum
+intact. Bank progress 1.0 is the first STANDING frame, because the first bank
+put it at the end of the route and every "rise" in its top bands was a spawn
+that already stood (t_rise 0.00). The table scores 8 spawns per point on the
+straddle route `b3_sit2002`, with DR, noise and delay on:
+
+| t on route (pelvis) | zero action rises | `fig-v3a` | `fig-v3c` | `fig-v4b` | `fig-v5a` (DR off in training) | `fig-trk1` (+ route tracking, DR off) |
+|---|---|---|---|---|---|---|
+| 2.90 (0.235 m) | 8/8 | 8/8, stays 5/8 | — | 8/8, **stays 8/8** | 8/8, stays 7/8 | 8/8, stays 8/8 at 2.86 (scored DR off) |
+| 2.74 (0.217 m) | 0/8 | 1/8 at 2.70, 6/8 at 2.78 | — | **8/8, stays 3/8** | 5/8 | 5/8 |
+| 2.58 (0.198 m) | 0/8 | 0/8 | 6/8 at 2.50 | 6/8, stays 2/8 | 7/8 | 3/8 at 2.50 |
+| 2.34-2.42 (0.13-0.16 m) | 0/8 | 0/8 | 1/8 at 2.34 | 0/8 | 0/8 | 0/8 |
+| 1.6-2.3, the launch (< 0.12 m) | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 (0/8 with DR off too) | 0/8 |
+
+The anchor crept down the route one rung per stage, from where zero action
+already rises (t 2.86) to t 2.34, and stopped at the launch. Four levers were
+aimed at that half second, and each is a measured null there:
+
+1. **More, finer rungs** (`fig-v3a`..`v3d`, `v4a`..`v4b`). Seven routes in
+   the bank, 405 states. A band jump from 0.45 to 0.2 also REGRESSED
+   `fig-v3d`, from 6/8 at t 2.66 to 2/8.
+2. **Domain randomisation and noise off** (`fig-v5a`): still 0/8 below
+   t 2.46, so robustness is not what blocks it.
+3. **DAgger off the controller** (`scripts/dagger_figurobot_route.py`,
+   `fig-dag1`): 4 iterations and 4,440 labels fitted to MSE 0.019, and the
+   student then rose from NO point on the route, not even t 2.90 where zero
+   action rises 8/8. A sampling controller's commands jitter plan to plan,
+   the fit is their average, and the average is no launch. It also
+   overwrote the rungs the student had.
+4. **Tracking the controller's REALISED motion** (`MICRODUCK_FIGUROBOT_TRACK`,
+   the Asimov `getup_ref` idea; `fig-trk1`, 3 M steps): 0/8 below t 2.50,
+   and the hold got worse.
+
+**What this settles, and what it does not.** "This body cannot get up from
+the floor" is FALSE in this physics. A feedback controller does it,
+robustly to the plant, from the sit this repo's own policy reaches. "PPO
+here learns it" is false so far: the best policies (`fig-v4b`, `fig-v3c`)
+own the top third of the route and none owns the launch. The floor stand is
+still **0/24** for every trained policy.
+
+**Next, in order of expected value:**
+1. **A smooth expert, then DAgger.** MPPI-weight the plans instead of
+   taking the argmin, or run a trajectory optimiser over the straddle
+   launch. The DAgger loop is written; its expert was the problem.
+2. **A launch-only rung with a short horizon.** Episodes that start in the
+   straddle and end 0.6 s later, scored on reaching the t 2.4 states (pelvis
+   0.14 m, soles loaded) that `fig-v3c` already rises from. That is a
+   chained subgoal, not the full 6 s episode.
+3. **Handoff for the hold**, as on the Asimov: every route policy loses
+   stands it reached (`fig-v4b` stays 3/8 where it rises 8/8).
+   `fig-lean1` and zero action from the default stance are the candidates.
+
+Reproduce:
+
+```bash
+uv run python scripts/mpc_figurobot_route.py --seed 21 --seconds 5 --beta 0.3 \
+    --from .cache/figurobot_routes/sit2002.json@0 --out .cache/figurobot_routes/b3_sit2002_21.json
+uv run python scripts/mpc_figurobot_route.py --bank .cache/figurobot_routes/mpc_bank_b3v4.npz \
+    b3_sit2002_21.json@1.54-2.86:0-1   # ...one spec per route, as in this section
+MICRODUCK_FIGUROBOT_FILTER=0.3 MICRODUCK_FIGUROBOT_TILT=80,180 \
+MICRODUCK_FIGUROBOT_STATES=0.8,0.4,1.0,.cache/figurobot_routes/mpc_bank_b3v4.npz \
+MICRODUCK_FIGUROBOT_CROUCH=0.2,0,5,1.0,1.8 \
+    uv run python -m microduck_local.train --robot figurobot --task getup \
+    --envs 16 --steps 1500000 --run-name fig-v4b --init-from runs/fig-v4a --adaptive-kl 0.01
+```
+
+The sit states come from `fig-floor1` at seeds 2000-2011, run for 3 s with
+DR off and filter 0.1.
+
+### CORRECTION (2026-12-20): every floor-route "stand" above was on the SIDES of the feet
+
+Jonathan, watching the renders: *the feet aren't flat when it stands up.*
+`is_standing` asked that SOME sole geom touch the floor, and this robot's
+2 mm sole touched on its EDGE passes that. Measured as each sole's angle from
+its own level at the default stance (`foot_tilt_deg`), over frames the old
+test called standing:
+
+| controller | median foot tilt | frames with a foot past 10 deg |
+|---|---|---|
+| `fig-f1`, rise from a deep squat | 0.3 deg | 3 % |
+| `fig-launch4`, from route progress 0.5-0.8 | 3.5 deg | 21 % |
+| `fig-v4b`, from the route top | **47.7 deg** | 100 % |
+| the MPC route `b3_sit2002` | **99.7 deg** | — |
+
+**0 of the 12 MPC routes that "stood" ever stood flat-footed** (the closest
+reached 20 deg). So the claim above, "this body cannot get up from the floor
+is FALSE in this physics", is WITHDRAWN: the controller found a way onto the
+ankles, not onto the feet, and the route bank, the curricula, DAgger and the
+`LAUNCH` ladder (`fig-launch1`..`5`) all trained toward it.
+
+`is_standing` now has a sixth clause, both soles within `FOOT_FLAT_DEG` = 10 deg
+of level (`test_each_standing_clause_can_fail_the_stand_ALONE[foot_tilt]`,
+`test_a_stand_on_the_EDGE_of_a_foot_is_not_flat`). Re-scored with it, the
+squat rungs survive and shrink: `fig-lean1` **18/24** rises and stays against
+eased zero action's **15/24** (knee 1.5-1.8, lean 0.3-0.9); `fig-f1` 15/24 =
+zero action 15/24 on its own rung (was 22/24 vs 22/24).
+
+The MPC with a flat-feet cost (`--weights '{"flat":3,...}'`, `tilt` logged):
+
+* from the edge-stand at the route top it flattens the feet and STANDS FLAT
+  (tilt 5-9 deg) for ~1 s before its balance flails — a flat stand exists
+  at the top;
+* from two straddle sits it does not stand in 6 s. One (`sit2004`) finds a
+  new state: all the weight on two flat soles (tilt 1-6 deg, load 1.0),
+  pelvis 0.13-0.17 m, folded face down over the feet (upright -0.2). Zero
+  action, `fig-lean1` and `fig-launch4` all score 0/8 at every point of it.
+
+A smoother expert (the request that turned this up) was not finished: an
+expert-quality sweep (label jitter vs. success, `plan_cost` / `walk` /
+`lam_frac` in `mpc_figurobot_route.SMOOTH`) was started and stopped, because
+the expert it would have smoothed stands on its ankles. **Next:** does a
+flat-footed floor route exist at all? Sweep the flat-cost MPC over the sits,
+seeds and weights (minutes each) before smoothing or cloning anything.
+
+
+### A FLAT-FOOTED floor route exists (2026-12-20, same day)
+
+The MPC's `apart` term (charge for feet more than 0.10 m apart, weight 3) was
+written to close the old split, and it was steering the flat route into its
+dead end: every stuck run sat in a NARROW head-and-feet pike (feet 0.06-0.09
+m apart, pelvis 0.28, head on the floor), while the one that stood folded
+with the feet **0.44 m** apart, which is what lets the soles sit flat under
+the mass inside the 0.58 rad ankle limit. With `apart` 0
+(`--weights '{"head":6,"base":3,"stand":2,"flat":3,"apart":0}' --mode mppi
+--beta 0.3`), straight from the floor spawns (lying flat), 8 s each:
+
+| | flat stand reached | still standing at 8 s |
+|---|---|---|
+| `apart` 3, seeds 1002-1008 (+1005 earlier) | 1/8 | 1/8 |
+| `apart` 0, seeds 1001-1008 | **6/8** | **4/8** |
+| `apart` 0, randomised plant (`--real-dr`), seeds 1005/1007/1008 | **3/3** | 2/3 |
+
+The route (`runs/_renders/figurobot_flat_floor_route_mpc.mp4`): from lying
+flat, push up into a wide fold on flat soles with the HEAD on the floor as a
+third support, walk the mass over the feet (gap 0.16 -> 0.01 m), unfold with
+the mass kept there (uprightness -0.3 -> +0.92), stand wide (feet ~0.3 m
+apart) with the soles at 0-3 deg. A longer plan (8 knots, 1.2 s) does not
+help the stuck narrow pikes (0/2). Caveats: it is a planner on the true
+state, not a policy; the head takes load on the way up; the stand is wide
+and leans (upright 0.92-0.97).
+
+`flat_bank_v1.npz` is the 10 routes that stood flat, progress 0 = the floor
+spawn, 1 = the first flat stand (915 states). Zero action stands from no
+band of it (0/12 at every band, 0.9-1.0 included); `fig-launch4` 3/12 at
+0.9-1.0 only — that is the anchor the `fig-flat*` reverse curriculum starts
+from.
+
+**The smoother expert, measured (2026-12-20).** In the deployment env (DR,
+noise, delay, filter 0.3), from progress 0-0.5 of `flat_bank_v1`, 8 eps x 5 s:
+
+| expert | label jitter (RMS per step, p90) | reached a flat stand | standing at 5 s |
+|---|---|---|---|
+| flat MPPI, 40 plans, sigma 0.35 | 0.033, 0.058 | 4/8 | 3/8 |
+| + plan-change cost 20, 80 plans, sigma 0.25 | 0.029, 0.048 | 3/8 | 3/8 |
+
+Smoothing bought 12 % (18 % at p90) for twice the compute. DAgger off the
+smoothed flat expert (`fig-flatdag1`, 4 iters, 6000 labels, BC mse 0.011,
+from `fig-flat1`) stands from NO band of the route (0/12 everywhere) and
+loses `fig-flat1`'s 4/12 at the top. That is the third DAgger null, and the
+first with an expert that is both smooth and aimed at the right stand — so
+label jitter was never the blocker. The student cannot reproduce from its
+90-float observation what a planner does from the true state.
+
+**The flat-route chain (PPO from `flat_bank_v1`, DR + noise + delay, filter 0.3; flat-footed stands, 12 eps per band):**
+
+| run | added | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | below 0.5 |
+|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 |
+| `fig-launch4` (edge-route lineage) | — | 3 | 0 | 0 | 0 |
+| `fig-flat1` | band 0.8-1.0, 1.5 M | 4 | 1 | 0 | 0 |
+| `fig-flat2` | band 0.7-1.0, 6 M | 7 | 1 | 0 | 0 |
+| `fig-flat3` | + `FLAT` 60 (signed flat-soles potential) | 9 | 3 | 0 | 0 |
+| `fig-flat4` | + `TUCK` 100 | 8 | 3 | 0 | 0 |
+| `fig-flat5` | `FLAT` 150, band 0.7-1.0 | 10 | 3 | 0 | 0 |
+| `fig-flat6` | + `TRACK` 2 (follow the route it spawned from) | 8 | **5** | **2** | 0 |
+| `fig-flat7` | `TRACK` 4, band 0.35-1.0 | 7 | **6** | 2 | 0 |
+| `fig-flat8` | `TRACK` 15 | 7 | 6 | 2 | 0 |
+| `fig-flat9` | from `fig-flat7`, band 0.35-0.75 only, 4 M | 7 | 6 | 2 | 0 |
+
+Traces said why the middle stuck: from 0.6-0.75 the policy (warm from the
+edge-route lineage) rolls its soles as it rises (24 -> 58 deg), or lifts its
+trunk faster than it moves its mass and sits back (gap 0.03 -> 0.23 m). The
+signed flat-soles term fixed the top; following the planner's realised
+unfold is the first lever to move a band below 0.75.
+
+`fig-flat8` is a null: at `TRACK` 15 the track term earned the same 55-58
+an episode as at 4, so the weight was not what limited it. From the FLOOR
+(`score_figurobot_getup.py --filter 0.3`, 24 eps, DR + noise + delay)
+`fig-flat7` stands flat **0/24**, the same as zero action. Rendered from band
+0.5-0.75 (`runs/_renders/figurobot_flat7_midroute.mp4`), it is a real
+flat-footed stand: soles about 1 deg off level, base 0.30 m, head 0.54 m,
+held from 0.64 s to 6 s. So a trained policy now finishes the last half of
+the planner's route on flat feet. The first half, from lying down to a wide
+fold on flat soles with the head as a support, has not been learned by
+anything except the planner.
+
+`fig-flat9` spent 4 M steps ONLY on the band where it fails (0.35-0.75).
+It scored 7 / 6 / 2 / 0 / 0, identical to `fig-flat7` band for band, and
+0/12 below 0.5 (zero action is also 0/12). So putting more samples there did
+not help. That rules out "it has not seen enough of the hard part". Below
+0.5 every route spawn is the planner using the HEAD as a third support on
+flat soles, a state the policy never finishes from. The next lever is
+probably the route rather than the training: a bank route whose low half
+does not need the head, or a deeper bank built from the 2 randomised-plant
+routes that held.
+
+**The low route, rebuilt without the head (2026-12-20).** The flat route's
+0.25-0.5 band rested on the soles AND the head in 52 % of its states (a
+tripod); in 0.5-0.75, where policies start succeeding, it is 19 %. The
+planner now takes a `headc` weight charging any head-floor contact. At
+`headc` 2 (weights `head 6, base 3, stand 2, flat 3, apart 0`) it reaches a
+flat stand from the floor on **5/8** nominal seeds (2/8 still standing at
+the end) and **1/3** on a randomised plant, touching the floor with the
+head on at most 5 frames of any route. The route is new: lie, slide into a
+wide split on flat soles (feet 0.46-0.58 m apart, all the weight on the
+soles), pitch the trunk upright with the mass held over the line between
+the feet (gap 0.003-0.006 m), push straight up, walk the feet in
+(`runs/_renders/figurobot_nohead_route_mpc.mp4`). That contradicts the old
+`feet_apart` docstring, which called a split a dead end; corrected.
+`flat_bank_v2.npz` is the 6 routes that stood, floor to first stand, 682
+states.
+
+| run (bank v2, 12 eps per band, unassisted, 6 s) | change | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | 0.25-0.5 | 0-0.25 |
+|---|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 | 0 |
+| `fig-flat7` | (trained on v1) | 4 | 3 | 0 | 0 | 0 |
+| `fig-nh1` | band 0.6-1.0, 3 M | 3 | 5 | **3** | 1 rose, 0 stayed | 0 |
+| `fig-nh2` | band 0.3-1.0, 3 M | 4 | 5 | 3 | 0 | 0 |
+| `fig-nh3` | + `ATTITUDE` 1.0 fixed, band 0-1 | 1 rose, 0 stayed | 0 | 0 | 0 | 0 |
+| `fig-nh4` | `ATTITUDE` drawn 0-1, 10 s episodes | 3 | 1 | 2 | 0 | 0 |
+
+`fig-nh1` was the first trained policy to rise from below 0.75 on any flat
+route. Below 0.5 nothing moved. A trace says why, and it is not the economy:
+the policy falls back into the route's OWN frog (pelvis 0.06 m, mass over
+the feet, upright about 0), which is the stage before the split sit, and
+never makes the next move: trunk upright, mass held over a line between two
+feet half a metre apart, a line about one sole WIDE. (Corrected the same day:
+this first said the line ran side to side with a fore-aft depth of one sole.
+Measured in the trunk's heading, 0.30-0.55 m of the 0.43-0.55 m between the
+feet is FORE-AFT — a lunge-like front split, one foot ahead — so the narrow
+direction is SIDEWAYS.) With DR,
+noise and delay all OFF it is still 0/12, so the skill is missing, not
+robustness. `LIFT_GATE` (scale `tuck` and `flat` by pelvis height) was built
+for the frog on the v1 bank; `fig-flat10` was stopped at about 2 M of 4 M to
+give the CPU to this route, and is unscored.
+
+The `ATTITUDE` scaffold copies the Asimov's attitude PD, not its lift
+assist. Priced under zero action from 0.25-0.5 it does what it should: at
+1.0 it holds the sit upright (peak +0.95, 0/12 tipped over) and stands
+nobody up by itself (0/12). Trained at a FIXED 1.0 (`fig-nh3`) the policy
+leaned on it: assisted it rose 6/12 from 0.5-0.75, and unassisted it lost
+the top band. Drawn per episode in 0-1 (`fig-nh4`) the top band partly came
+back, but nothing below 0.5 rose, assisted (0.5 or 1.0) or not. A 10 s
+horizon (`EPISODE` knob, `score_figurobot_getup.py --episode-s`) changed no
+band, so time was not what cut the low half off.
+
+So: the planner's head-free route exists and is learnable from its upper
+half. Its lower half, the frog-to-sit balance over a fore-aft line one sole wide, is
+still done only by the planner.
+
+`fig-nh5` asked the narrowest version: can it learn the low half at all
+WITH the help? Trained only on band 0-0.5, scaffold fixed at 1.0, 10 s
+episodes, 4 M steps from `fig-nh4`, and scored WITH the scaffold on: 1/12
+from 0.25-0.5 and 0/12 from 0-0.25. The scaffold does not make the low
+half learnable at this budget, so the attitude PD is not the lever here.
+What remains untried: many more samples (the official GPU stack runs
+thousands of envs, and this box runs 16), a planner route that avoids the
+one-sole-wide balance (the route is ALREADY staggered, one foot ahead — the
+missing support is SIDEWAYS, so a diagonal stance that also spreads the feet
+laterally), and a policy that
+sees a short history (the Asimov's get-up needed 5 frames).
+
+**Two more levers ruled out for the low half.** (1) The planner from the
+route's frog on 3 RANDOMISED plants stands 3/3 within 3.6 s, so the move is
+robust given full-state feedback. (2) `fig-nh6`, exploration noise capped at
+std 0.30 (`--log-std-max -1.2`, half the trainer's cap; KL held 0.012), band
+0-0.6 from `fig-nh2`: 1 / 5 / 3 / 0 / 0. Noise is not it. (An open-loop
+replay of the planner's targets from the frog failed even noise-free, so it
+says nothing about noise; and the planner's targets exceed the env's ±4
+action clip MORE often in the top bands, 27 %, than the low ones, 22 %, so the
+clip is not it either.)
+
+**The get-up must END in the rest stand (Jonathan, 2026-12-20).** "Back into
+its default rest stand position, not all with its legs spread out."
+`standing_report` now carries `idle` BESIDE `standing`: standing, feet within
+0.10 m (the stance is 0.07), leg joints within 5 deg of the default pose on
+average. Measured:
+
+- Every head-free planner stand ended 0.20-0.36 m wide with the legs 18-36
+  deg off. ZERO ACTION (which commands the default pose) finishes the job
+  from a 0.20 m stand (feet 0.08 m, 0.9 deg off) and TOPPLES sideways from
+  0.29-0.36 m at every filter tried (0.3, 0.1, 0.05, 0.02); slower is not
+  better, because the pull-in is passive. The narrowing has to be active.
+- The planner's new `home` weight (mean leg-joint distance from the default
+  pose) walks a 0.36 m stand in to 0.16 m over 5 s while staying flat and
+  up; zero action from there ends at feet **0.07 m, 0.8 deg off**, on both
+  plants.
+- The TRAINED policy already narrows by itself, to 0.13-0.14 m with legs 3
+  deg off, but never to idle (0/12). Handing to zero action once standing
+  with feet <= 0.20 m turns EVERY trained stand into an idle one at no cost:
+  `fig-nh2`, bank v2, 10 s, 12 eps: 0.9-1.0 standing 4 / idle 4 (policy
+  alone idle 0), 0.75-0.9 standing 5 / idle 5 (policy alone 0); feet 0.08 m,
+  legs 1 deg off (`runs/_renders/figurobot_nh2_to_idle.mp4`).
+
+That is the Asimov's two-controller architecture again, with the rest pose
+as the second controller, and the handoff predicate reads only what the
+robot senses if `feet_apart` is computed from the joint encoders (it is pure
+kinematics on a flat-footed stand). `HOME` (a signed, height-gated leg-pose
+potential) is in the env for a policy that should finish by itself;
+`W_HOME`'s Gaussian kernel reads exp(-5) = 0.007 on these stances, flat where
+it would have to pull.
+
+**A route that HOLDS: give the low phase sideways width (2026-12-21).**
+Measured in the trunk's heading, the head-free route's split is a FRONT
+split: 0.30-0.55 m of the feet's 0.43-0.55 m separation is fore-aft, so the
+trunk comes up over a line one sole WIDE (the paragraphs above have been
+corrected; they first said the opposite). The planner's `lat` weight charges
+a sideways separation under 0.12 m while the pelvis is below 0.22 m. At
+`lat` 3 (on top of `head 6, base 3, stand 2, flat 3, apart 0, headc 2`) the
+routes reach AND hold: **4/8** nominal floor seeds standing at the end
+(head-free: 2/8) and **3/3** on a randomised plant (was 1/3), sideways
+separation 0.20-0.49 m in the low phase, head on the floor on at most 4
+frames of a route that stood. Those 7 routes are `flat_bank_v3.npz` (658
+states).
+
+| run (bank v3, 12 eps, unassisted, 6 s) | change | 0.9-1.0 | 0.75-0.9 | 0.5-0.75 | 0.25-0.5 | 0-0.25 |
+|---|---|---|---|---|---|---|
+| zero action | — | 0 | 0 | 0 | 0 | 0 |
+| `fig-nh2` (trained on v2) | — | 8 | 2 | 0 | 0 | 0 |
+| `fig-nh7` | band 0.6-1.0, 3 M | 9 | 7 | 1 | 0 | 0 |
+| `fig-nh8` | band 0.35-1.0, 3 M | 9 | **9** | 2 rose, 1 stayed | 0 | 0 |
+| `fig-nh9` | + `LIFT_GATE`, band 0.2-1.0 | 9 | 6 | 1 | 0 | 0 |
+
+The upper half is now solid (9/12 and 9/12). Below 0.5, every one of these
+policies parks low. `fig-nh8` parks in the SAME pose `fig-nh2` and
+`fig-flat9` did on other routes, to the millimetre (pelvis 0.05 m, head
+0.09, upright -0.10, feet 0.52 m apart, mass gap 0.00), and it gets there by
+DESCENDING from higher starts (pelvis 0.16, upright +0.30). A fixed point
+that survives three different banks looks inherited down the warm-start
+chain, whose root learned a middle split at pelvis 2.5 cm (`fig-tuck1`).
+`LIFT_GATE` (which makes that descent cost what `tuck` and `flat` paid for
+it) moved the parking pose (upright +0.17, gap 0.11) and not the parking.
+`fig-nh10` is the budget test: 12 M steps on band 0.2-0.7 alone.
+**`fig-nh10`: NULL, stopped at 6 M of 12 M.** Six million steps on band
+0.2-0.7 alone, warm-started from `fig-nh8`, scored on its live checkpoint
+(bank v3, 12 eps, unassisted, 6 s): 0.5-0.75 **2 rose, 2 stayed** (`fig-nh8`
+2/1), 0.25-0.5 **0/12**, 0-0.25 **0/12**, zero action 0 on all three.
+Twice the budget `fig-nh8` spent on the whole range bought one stay and
+nothing below 0.5, so budget is not the lever either. What is left of the
+inherited-attractor hypothesis is the test that removes the inheritance:
+`fig-nh11`, random init on bank v3.
+
+**`fig-nh11`: the attractor is NOT inherited — stopped at 4.2 M.** From
+random init on bank v3, all bands: at ~2 M steps it already lies in the
+same split from the floor (feet 0.54 m apart, pelvis 0.05 m, render
+`figurobot_nh11_2M_floor`), and at 4 M it is 0/12 in EVERY band, the top one
+included. A policy with no ancestry finds the split, so the economy pays
+for it. The audit (`env.reward_sums`, bank v3, 12 eps, 6 s) says how:
+
+| floor band 0-0.25 | tuck | flat | track | total |
+|---|---|---|---|---|
+| zero action | -33 | -92 | 20 | -105 |
+| `fig-nh8` (parks in the split) | **+60** | **+57** | 21 | **+133** |
+
+The split maxes both signed potentials ON THE FLOOR — mass over the feet,
+soles level — and `track`, the term that is supposed to pull along the
+route, pays the SAME 20 to the split and to zero action. Profiled per step,
+it pays ~2 for the first ~20 steps and **0.000 after that, every episode**:
+the policy is off the route within 0.4 s and a 0.05 rad^2 / 4 cm kernel
+has no gradient back to it. The only term that knew where the route went
+was dead for 93 % of every episode. `track_tol` (knob `TRACK=w,tol`)
+widens it; priced on the same rollouts as a fraction of the ideal while the
+route is live:
+
+| | tol 1 | tol 3 | tol 5 |
+|---|---|---|---|
+| zero action, floor | 0.03 | 0.21 | 0.52 |
+| `fig-nh8` split, floor | 0.03 | 0.15 | 0.40 |
+| following the route | 1.00 | 1.00 | 1.00 |
+
+At tol 3 and weight 8 following the route is worth ~1400 an episode more
+than the split, against the split's 116 from tuck + flat (most of which
+`LIFT_GATE` removes on the floor). `fig-nh12`: from `fig-nh8`, bank v3 band
+0-1.0, `TRACK=8,3`, `LIFT_GATE`, 6 M steps.
+
+Also ruled out this round: a fore-aft `stag` weight, tried first from the
+wrong picture of the route (the route was already fore-aft); and the
+planner from the frog stands 3/3 on randomised plants, so the move is
+robust with full-state feedback.
+
+### The stutter (2026-12-21)
+
+Jonathan: *"cleanly stand up and go back to the idle position ... not
+stuttering steps that looks really bad."* Measured on `fig-nh8` + the
+zero-action handoff (feet <= 0.20 m), band 0.75-1.0, 24 eps, 10 s, every
+touchdown of each SOLE counted from the moment it first stands:
+
+| phase | time | touchdowns | of them after < 0.1 s of air | sole slide |
+|---|---|---|---|---|
+| policy, upright, before the handoff | 0.6-1.7 s | 5-12 | **all** | 10-27 cm |
+| policy, never hands off (3/24) | 9-10 s | 34-106 | 29-89 | 21-49 cm |
+| zero action after the handoff | 8-9 s | 0-1 | 0-1 | ~11 cm |
+
+**The stutter is the POLICY**, a ~6 Hz foot chatter while it is upright; the
+handoff is quiet (but slow: 5-7 s to `idle`, a creep, not a step). Nothing
+in the economy priced it: every upright term pays a POSE (`stand`, `home`,
+`flat`) and a hop that lands back in the same pose costs nothing.
+`_clean_terms` (knob `CLEAN=touch,slide`, off by default) charges each sole
+touchdown and each m/s of a planted sole's horizontal speed, gated on the
+trunk above 0.20 m so the floor phase is never priced. Unweighted on
+`fig-nh8`'s own 6 s rollouts: 10.2 touchdowns and 17.4 (m/s)·steps of
+skating per episode, against zero action's 2.9 and 6.3.
+
+The planner does not step either: given `home 8` from three routes' first
+stands, it narrows by SKATING (11-30 cm of slide, 0-7 touchdowns) and with
+`slide 3, bob 2` added (`mpc_figurobot_route.py`) still skates and never
+lifts a foot to place it in 4 s — a 0.6 s horizon does not see a step pay.
+`fig-clean1`: from `fig-nh8`, bank v3 band 0.5-1.0, `CLEAN=3,2`, `HOME=50`.
+
+**Correction (same day): those touchdowns were not hops.** Recording the
+height each sole reached while "in the air" (`chain.py`, scratch), every one
+of `fig-nh8`'s 6-25 touchdowns per episode after standing was in the air for
+0-2 control steps and rose **0 mm** — contact flickers within the 2 mm
+sole-contact distance, invisible on screen. What Jonathan saw as stutter is
+the policy's **leg jitter (median 160-220 deg/s of the worst leg joint)** and
+its soles **scrubbing 43-75 cm** across the floor in 6 s while it fidgets.
+A touchdown count is the wrong instrument for "stutter"; joint speed and
+sole slide are the right ones. `CLEAN`'s touch charge prices flicker, which
+is harmless but is not what it was meant to price.
+
+`fig-clean1` (3 M, warm from `fig-nh8`) made it WORSE: band 0.75-1.0, 18/24
+rose, sole slide 20-100 cm, and it now rarely brings the feet within the
+0.20 m handoff. Charging the riser does not remove the riser's jitter — the
+Asimov's lesson again (`AGENTS.md`, "Stillness is the HOLD problem again").
+
+**What worked: a second controller, a FINISHER.** The riser hands off the
+instant it first stands (not at 0.20 m); a separate policy, trained ONLY
+from those handoff states, finishes into the rest stand:
+
+* `finish_bank_v1/v2.npz` (`.cache/figurobot_routes/`): `fig-nh8`'s state at
+  its first stand and 0.1/0.2/0.4/0.7 s later, with its filter state, from
+  80 / 240 episodes (130 / 385 states).
+* knobs: `FILTER=0.2` (a slower filter than the riser's 0.3), `SMOOTH=20,20`
+  (x20 on the joint-velocity and action-rate charges), `HOME=150`,
+  `NARROW=150`, `CLEAN=2,2`, `IDLE=1.5` (new: paid per step HELD in
+  `standing_report()["idle"]`), `EPISODE=6`.
+* zero action from those states: 5/26 still standing at 6 s. `fig-nh8`
+  continuing: 23/26 standing, 6/26 idle, worst-leg speed median 178 deg/s,
+  slide 50 cm.
+
+| finisher | from | standing at 6 s | idle at 6 s | worst-leg speed | sole slide |
+|---|---|---|---|---|---|
+| `fig-fin1` (random init, no IDLE pay) | bank v1 | 22/26 | 0/26 (feet 0.21 m) | 3 deg/s | 15 cm |
+| `fig-fin2` (from fin1, `IDLE=1.5`, `HOME`/`NARROW` 150) | bank v1 | 21/26 | **15/26** | 5 deg/s | 21 cm |
+| `fig-fin4` (from fin2, bank v2, + `CLEAN=3,10,8`, `STEP=300,8`) | bank v1 | 19/26 | **19/26**, median 0.5 s to idle | 2 deg/s | 14 cm |
+
+End to end, `fig-nh8` -> `fig-fin2` from route band 0.75-1.0 (24 eps, 12 s):
+**rose 18/24, all 15 still standing ended IDLE, median 1.8-2.4 s from first
+stand to idle, worst-leg speed 2-4 deg/s** (riser alone: 162-224), no
+visible hops. Render: `runs/_renders/figurobot_fin2mid_chain.mp4`.
+
+**It does not STEP — it glides.** The feet come in by a smooth 15-30 cm
+slide. Two attempts at real steps:
+1. RL: `fig-fin3` (from fin2, `CLEAN=3,10,8` — slide x5, and a landing after
+   >= 8 steps of air is free) at 0.9 M: still glides, 7/12 idle, no landing
+   after more than 6 steps of air. Charging the slide does not make the
+   policy discover a step.
+2. A scripted whole-body-IK stepper (scratch `step/`): from `fig-nh8`'s
+   first-stand states single support is kinematically UNREACHABLE (the CoM
+   can be moved only 9-13 of the 16-20 cm to either sole with both feet
+   planted); from `fig-fin2`'s calm 0.15-0.27 m stances it IS reachable, but
+   open-loop and with a CoM-feedback closed-loop IK the robot topples during
+   the lift or the swing in 10/10 trials — the servos sag under the full
+   load of one leg and the CoM leaves the sole. A step needs a balance
+   controller this repo does not have yet.
+
+**`fig-fin4` is the one to use.** `STEP=w,min_air` (new) pays a landing
+after >= `min_air` steps of air by the feet gap it closed since lift-off,
+SIGNED so a step out and back sums to zero. End to end from route band
+0.75-1.0 (24 eps, 12 s): `fig-nh8` rose 18/24, **14 still standing, all 14
+IDLE, median 0.5 s from first stand to idle, worst-leg speed median 1
+deg/s**; from band 0.5-0.75 the RISER rises only 4/24 (2 idle). The feet
+come in from 0.43 to 0.09 m in ~1.4 s while the robot straightens — a draw-
+in, not a placed step: a handful of landings now follow 8-10 steps of air
+at 6-8 mm of lift, but most of the gap still closes by sliding (median
+17 cm). `fig-fin3` (same knobs without `STEP`) was stopped at 0.9 M still
+gliding. Render: `runs/_renders/figurobot_fin4_chain.mp4`.
+
+`fig-fin5` (from fin4, `STEP=1000,8`, slide charge 25): 18/26 standing =
+18/26 idle, 0.3 s to idle, slide 12 cm — a NULL on stepping: tripling the
+step pay against a x2.5 slide charge produced no more lifted landings. The
+policy has found that drawing the feet in while straightening is cheaper
+than any single-support phase, and no weight has moved it.
+
+**Real steps came from changing the TASK, not the pay.** `SLIDE_CUT=m,grace`
+(new) ENDS the episode once the planted soles have slid `m` metres after the
+first `grace` steps — fin4 under `0.03,10` would be cut 38/40, i.e. sliding is
+no longer a way to finish. `fig-fin6` (fin4 + `SLIDE_CUT=0.05,10`) at 1 M
+found the next loophole within an hour: it closed 0.30 -> 0.06 m in 0.3 s by
+**4 mm scoots** (airborne 4 steps, so not "planted", so not slide).
+`STEP=w,min_air,min_lift` (third value new) then pays only a landing whose
+foot ROSE `min_lift` above its lift-off height, and `CLEAN` touch 15 charges
+the scoots. `fig-fin7` (from fin6's 1 M checkpoint, `STEP=500,8,0.015`,
+`CLEAN=15,10,8`, `SLIDE_CUT=0.05,10`, 4 M):
+
+| | `fig-fin4` | `fig-fin7` |
+|---|---|---|
+| chain band 0.75-1.0: rose / end IDLE | 18 / 14 | 18 / **11** |
+| lifted steps (>= 8 steps air, >= 1 cm) per idle episode | ~0 (lifts 0-8 mm) | **1-2, every one** (0.16-0.26 s air, 1.3-4.0 cm) |
+| sole slide (whole finish) | median 17 cm | 5-10 cm in idle episodes |
+| worst-leg speed | 1 deg/s | 1 deg/s |
+| bank: idle at 6 s | 19/26 | 17/26 |
+
+Rendered (`runs/_renders/figurobot_fin7_step.mp4`): the riser stands wide
+(0.43 m), the finisher draws the trailing foot in, LIFTS the left foot ~2 cm
+for 0.2 s and places it beside the right, and stands still in the rest pose
+(feet 0.03 m, 4-5 deg off) from 0.64 s. The cost is 3 rises fewer ending idle.
+`fig-fin8` (fin7 + 4 M, same knobs): bank 20/26 idle; chain 0.75-1.0 18
+rose / 12 idle, 0.5-0.75 4 rose / 4 idle; every idle finish again takes 1-2
+lifted steps. **But render it**: it settles LEANING with one arm held out
+and the feet 3 cm apart, still `idle` because `idle` and `home` read only the
+LEG joints. Nothing in the economy prices arms or trunk at rest, and a 4 M
+continuation spent that freedom. `fig-fin7` holds an upright stand for all
+12 s and stays the pick; the next finisher wants the whole-body pose in
+`home`/`idle`.
+
+**From the floor, via the planner (2026-12-21).** No learned policy rises from
+the floor, but the sampling planner's 7 flat-foot `lat3` routes
+(`flat_bank_v3`) do — closed loop. Replaying their servo targets open loop
+stands **0/7**, so the route is the planner, not a trajectory. Handing the
+planner's end state to the finisher: `fig-fin7` **8/28** idle (7 routes x 4
+seeds); `fig-fin9` (fin7 + 3 M on `finish_bank_v3`, i.e. v2 plus each route's
+last 6 states x6) **9/28** — routes 1001 and 1008 **4/4**, 1005 1/4, the
+other four take 3-6 steps from a 0.4-0.5 m straddle and fall. fin9 on the
+original bank: 19/26 idle, slide 6.7 cm, 2 deg/s. Rendered
+(`runs/_renders/figurobot_floor_to_idle.mp4`): planner from the floor to a
+0.44 m straddle, then fin9 takes ONE lifted step and holds the rest stand
+(feet 0.03 m, 4 deg off) from 0.46 s — but with the same slight lean and an
+arm held forward as fin8, which `idle` cannot see. fin7 stays the lab's
+handoff.
+
+Still open: a learned floor rise (the riser's 0/24 from bands below 0.5 is
+unchanged — `fig-nh12` at +3 M: 0/12 in both floor bands, stopped); a clean
+walk-in from the widest (0.4 m+) stances; arms and trunk in `home`/`idle`.
+The two-policy finish IS wired into the lab: `figurobot_getup` hands to
+`run:fig-fin7` at the first stand under `handoff_filter=0.2`
+(`Duck._set_handoff_filter`) — and, since 2026-12-21, it RESOLVES for the
+riser: `fig-nh8` is a `train-walk` task run with no `behavior.json`, so every
+lab lookup returned None and the stage seated the riser alone. The lookups now
+fall back to `run.json`'s (robot, task) (`viz_server._behavior_of_run`), and
+`REPLAY_KWARGS` carries Figurobot's `action_filter` and start knobs (the stage
+had been running the riser at the env's default filter, from the floor).
+Driving the lab's own `Duck` for 16 seeds from the riser's training starts: 4
+reach a first stand, every one is handed to `fig-fin7` with the filter
+switched 0.3 -> 0.2, and 3 of the 4 end in the idle stand.
+
+### A LEARNED rise from the floor to the rest stand (2026-12-21)
+
+Jonathan: *"cleanly stand up and go back to the idle position ... putting
+their feet cleanly under them and steps."* Done from the floor, by two
+learned policies, under DR, obs noise and action delay
+(`scripts/score_figurobot_route.py`, 24 episodes from the route's lying pose):
+
+| chain | rose (flat soles) | end standing | end IDLE | per idle finish |
+|---|---|---|---|---|
+| planner's targets, open loop, + `fig-fin7` | 5/8 | 0 | 0 | — |
+| `fig-rt2` alone, 2 s hold | 22/24 | 22 | — | — |
+| `fig-rt2` -> `fig-fin7` | 10/12 | 0 | 0 | — |
+| **`fig-rt2` -> `fig-fin10`** | **22/24** | **21** | **21/24** | **two lifted steps** (0.16-0.28 s air, 22-49 mm), slide 7-9 cm, 2 deg/s, idle 0.5 s after the hand-off |
+
+Rendered: `runs/_renders/figurobot_floor_to_idle_learned.mp4` — lie, split,
+lunge up onto flat soles, the trailing foot lifts and swings in, the other
+follows, rest stand (feet 0.04 m, legs 4 deg off) for the remaining 4.5 s.
+
+**How: the route task (`--task route`, `FigurobotRouteEnv`).** Every
+earlier policy had to work out from 90 floats WHERE on the planner's route
+it was. Here it is told: the route's phase rides in the three command slots
+(a get-up never used them; on a robot it is a clock), the planner's recorded
+servo targets for that phase are the feed-forward, and the policy outputs
+only a residual on top. Episodes start along the route (a quarter at its
+floor row) and are CUT once the robot strays (`ROUTE_CUT_*`), so the split
+that four economies paid for is worth nothing. The open-loop replay above
+was **0/7** before only because it ran the targets through the +/-4 action
+clip and the 0.3 filter; unclipped and on the clock it rises 5/8 and tracks
+the route to row 120 almost exactly (joint mse < 0.002), then topples within
+0.8 s as the planner's walk-in begins — so the residual has to learn
+balance, nothing else.
+
+**Do not track the planner's walk-in.** `fig-rt1` tracked all 200 rows and
+plateaued with 3/8 reaching the end. The planner's rows 105-199 SLIDE the
+feet 0.44 -> 0.29 m with neither sole ever lifting, and end 0.29 m wide — the
+shuffle, not the rest stand. `fig-rt2` tracks rows 0-120 (floor to the first
+flat stand, `ROUTE=...,0.5,120,100`) and then holds that row 2 s; the
+walk-in is the finisher's job. `fig-fin7` and `fig-fin9` finish **0/12**
+of `fig-rt2`'s stands (wider, staggered, different momentum from the
+riser's they trained on), so `fig-fin10` is `fig-fin7` continued for 3 M
+steps, same economy and 0.2 filter, on `finish_bank_rt2.npz` — 1159 states
+of `fig-rt2` standing, from 60 floor rises on seeds disjoint from the
+scoring ones. The finisher's STEP / SLIDE_CUT economy is what makes it place
+the feet rather than slide them.
+
+**Caveats, in the same breath.** (1) It is ONE route: every floor start is
+the route's own lying pose. With the start joints scrambled +/-0.15, 0.3 or
+0.6 rad and settled limp it ends idle **6/12, 5/12, 5/12** (the limp settle
+alone costs nothing: 11/12) — `fig-rt3` trains on scrambled starts. (2) The
+route table (servo targets per 40 ms, 121 rows) ships beside the ONNX and
+the phase is a clock started when the get-up begins; the hand-off reads
+`route_done`, which uses the privileged `standing_report`. (3) `idle`
+checks the LEGS: the arms finish bent behind the back. (4) Nothing here has
+run on an FR-R1.
+
+The lab: `figurobot_route` (behavior) hands at `route_done` to
+`run:fig-fin10` under its 0.2 filter, and `FigurobotRouteEnv.handed_off`
+(set by `Duck._set_handoff_filter`) stops the feed-forward being added to the
+finisher's actions — without it the two are summed.
+
+**Trap hit doing this:** a launch reused the name `fig-route1`, which an
+unrelated Dec 19 get-up run already held; the trainer overwrote its
+`run.json` and the export its `policy.onnx`. Its weights were restored from
+its own 4.5 M checkpoint and its record says what was lost. Check
+`runs/<name>` is free before every launch; the scratch launchers now refuse.
+
+**Any landing, not just the route's (same day).** `fig-rt3` is `fig-rt2`
++ 2.5 M steps with every floor start scrambled (`ROUTE=...,0.5,120,100,0.4`:
+each joint up to 0.4 rad off the route's lying pose, settled limp 1 s). It
+rises more often, but its stands DRIFTED from the ones `fig-fin10` learned:
+behind `fig-rt3`, `fig-fin10` ends idle **1/24**. A finisher is trained on
+its riser's own stands, so `fig-fin11` is `fig-fin10` + 2.5 M on
+`finish_bank_rt23.npz` (both risers' held stands, 2475 states). Final, 24
+episodes per row, DR + noise + delay, seeds disjoint from both banks:
+
+| start | `fig-rt2` -> `fig-fin10` | **`fig-rt3` -> `fig-fin11`** |
+|---|---|---|
+| the route's lying pose | 21/24 idle | **24/24** |
+| joints scrambled +/-0.15 rad | 6/12 | **24/24** |
+| +/-0.3 rad | 5/12 | **22/24** |
+| +/-0.6 rad | 5/12 | **21/24** |
+
+Every rise ends idle, and every idle finish is exactly **two lifted
+steps** (0.16-0.26 s of air, 21-45 mm of lift), 7 cm of slide in total,
+idle a median 0.48 s after the hand-off, then 2 deg/s. Rendered from a
++/-0.6 start: `runs/_renders/figurobot_floor_to_idle_rt3_fin11.mp4`. Still
+true from the caveats above: one route family (scrambled around one lying
+pose, not a fall from standing in any direction); the phase is a clock and
+the hand-off predicate is privileged; the arms end bent forward and the
+head tosses back during the first step (`idle` reads legs only). The lab's
+`figurobot_route` recipe now trains `fig-rt3`'s stage and hands to
+`run:fig-fin11`.
+
+**Arms down: a THIRD controller, not a reward term (2026-12-21).**
+Jonathan: "the arms look really bad of how it kind of comes together at the
+end." `idle` reads the legs only, so the finisher's rest stand held the arms
+**18.3 deg** off their default pose (mean over shoulders, upper-arm yaw,
+elbows and wrists), every episode. Measured first, before training
+anything: from the first `idle` frame, zero action (the default pose, arms
+hanging at the sides) eased in under a 0.1 filter. `standing_report` gains
+`arm_off_deg` and `rest` (= `idle` AND arms within `REST_ARM_DEG` 8 deg)
+BESIDE `idle`, so no published number moves.
+
+| fig-rt3 -> fig-fin11, from the floor, DR + noise + delay | ends idle | ends `rest` (arms down) | arms off default | slide |
+|---|---|---|---|---|
+| finisher to the buzzer (12 eps) | 12/12 | **0/12** | 18.3 deg | 7 cm |
+| + zero action from `idle`, filter 0.1 (24 eps) | 24/24 | **24/24** | **0.8 deg** | 9 cm |
+| same, starts scrambled +/-0.3 rad (24 eps) | 22/24 | 22/24 | 0.8 deg | 9 cm |
+| + zero action, filter 0.03 (12 eps) | 12/12 | 12/12 | 1.0 deg | 9 cm |
+
+It lives in the env (`FigurobotRouteEnv.route_rest`, default
+`REST_FILTER` 0.1): latched on the first `idle` of a handed-off episode,
+released back to the finisher the moment it stops standing, because zero
+action is passive and cannot catch a shove. So the lab, the renders and
+`scripts/score_figurobot_route.py` (`REST=0` turns it off) all get it
+without new plumbing. Cost: about 2 cm more slide while the arms swing
+down (two or three 0-3 mm contact flickers, no new lifted step). The two
+lifted steps are unchanged. `runs/_renders/figurobot_floor_to_rest_arms_down.mp4`.
+Still open: the head tosses back during the first step.
+
+### The get-up a PERSON does: push up, hands and knees, plant a foot, stand (2026-12-21)
+
+Jonathan: "pushing itself up like a person would do, where they go from
+their knees to a foot plant and then back up." Done in the order
+`add-a-robot` 4b-4c asks: the body's limits and contact set first, every
+keyframe hold-tested for 6 s, then the motion played OPEN LOOP before any
+training. `scripts/probe_figurobot_human_route.py` (`hold`, `prefix`).
+
+**The body.** Knee 0-1.95 rad (112 deg), ankle pitch +/-0.6, shoulder pitch
+to 3.0; real HAND and SHIN collision geoms. It kneels on the bottom of the
+THIGH (`hip_yaw_link`, the link below the hip-yaw joint, i.e. the knee
+cap), not on the shin, except at full knee fold.
+
+| keyframe, held 6 s on its own servos | result |
+|---|---|
+| push-up (hands + toes) | holds, pelvis 0.143 m, chest down |
+| hands and knees | holds, 0.177 m |
+| tall kneel, 5-15 deg forward, toes tucked (ankle +0.5) | holds, 7 of 120 variants (knees + soles) |
+| tall kneel, upright or sitting back | falls FORWARD over the knees (113 of 120) |
+| half-kneel (one foot planted, other knee down) | 2 of 324 variants hold, both deep lunges (front knee 1.95); the rest tip toward the planted foot |
+| prone, hands under shoulders | tips onto its side within 6 s (the prefix pushes after 0.8 s, so the route starts clean) |
+
+**Open loop, phase by phase** (servo ramps, no policy, `dc` envelope):
+
+| phase | open loop | the number |
+|---|---|---|
+| push up from prone | **works** with the hands under the shoulders (shoulder 1.0, elbow 1.2) | 65/216 end chest-up and still face down; with the hands near the head the elbows swing the arm instead of lifting the chest |
+| pull the knees in -> hands and knees | **works** | pelvis 0.14 m on hands + knees |
+| sit back onto the heels -> tall kneel | **fails** | 0/144: the hips only pike up; a 112 deg knee cannot put the hips over the heels (Asimov's 86 deg knee, again) |
+| hands and knees -> plant the left foot | **works** | 35/96: left sole 20-22 cm ahead of the right knee, right hand still down |
+| foot plant -> lunge -> stand | **fails** | 0/384 |
+| foot plant -> four-point crouch (both soles + hands) | **works** | pelvis 0.15 m, upright 0.22 |
+| crouch -> squat, arms forward as a counterweight -> stand | **fails** | 0/216 |
+
+So the prefix push-up -> knees -> foot plant -> crouch is authored and
+reproducible (`human_prefix_crouch.json`, 3.28 s), and the one thing that
+needs feedback is bringing the trunk UP over the feet.
+
+**The planner on that last step** (`mpc_figurobot_route.py`, which gained
+`--ref KEYFRAMES.json` with `ref`/`refup`/`refz`/`reffz`/`refpull` weights,
+and an `arms` posture weight):
+
+* Guided by the whole authored sequence from prone: 0 stands. The first
+  version rolled onto its BACK in its first second and tracked the joints
+  lying face up, because uprightness reads ~0 prone and supine alike; `fz`
+  (the chest's direction) is the fix. The second never pushed up, because my
+  prone keyframe had the hands by the head.
+* Unguided from the foot plant: 4/4 SIT (trunk upright, pelvis 2-8 cm).
+  Guided through a lunge: the trunk reaches upright 0.45 and the front leg
+  collapses.
+* Unguided from the crouch, 6 s: **1 of 3 seeds stands** (flat, for 1.0 s,
+  3.7 s in) and 2 of 3 reach an upright squat on the soles. From seed 2's
+  squat (row 113) a 0.4 s ramp to the default pose stands **4/4 under DR
+  and lands IDLE 4/4**, but the stretch before it is a knock-kneed,
+  one-legged crane with the arms flung out. With `home`/`arms` posture costs:
+  0/4 stand. MPPI mode: 0/4 reach even the squat.
+* Neither the learned floor route (`lat3_dr_floor1008`, a split) nor
+  `fig-lean1` (deep squat, lean <= 0.9) helps: the route's nearest state is
+  1.2 rad of joint error away, and `fig-lean1` handed the robot anywhere
+  from the plant to the crouch stands 0/48.
+
+**`fig-hk1`** (`--task route` on prefix + seed 2's rise,
+`human_route_v1.json`, 3M steps) trains the whole thing as a route; its
+planner targets replayed open loop track the route to 5.1 s and are then cut
+(the replay SITS where the planner piked). **Scored from the floor under DR,
+12 episodes: it learns the human part.** Push-up, hands and knees, foot plant,
+crouch, then a rise to a bent-knee stance on both soles (upright 0.78, pelvis
+0.21 m), 12/12. It is cut by the route's deviation test before the route's
+own stand (rows 132-172 of 184; the stand is row 175): **stands 0/12**, and
+0/12 handed to `fig-fin11`. Handing off at the first soles-only frame with
+upright > 0.6-0.7 (about 4.95 s, mid-rise) to zero action at filter 0.1/0.2,
+or to `fig-fin11`: 0/12 each.
+Still open: a CLEAN trunk-up from the crouch. That is the one step the
+human route does not have yet, and the one a person does with balance.
+
+**A real person's get-up closes it (2026-12-22).** Jonathan asked for it to
+look "almost coming from mocap data", so the reference is now mocap: CMU clip
+140_01, face down -> push up -> left foot under -> push off the right knee ->
+rise staggered -> step in (`scripts/retarget_figurobot_mocap.py`; the data is
+fetched by hash). One solve over the whole motion: limb DIRECTIONS, planted
+contacts, and this body's ZMP inside its support on every frame. The ZMP had
+to be ADMM: a one-sided penalty switches off the moment a frame gets inside
+and left 46-51 % of frames outside at every weight; ADMM left 0 %.
+
+| run | reference | from the floor, 24 ep (DR, noise, delay) | off the person's pose | last step |
+|---|---|---|---|---|
+| zero residual | v_a, 3.84 s | 0/24 | | |
+| **`fig-mo1`**, 3M, fresh | the same | **24/24 stand, 24/24 rest** (+/-0.3 rad starts too) | **14.0 deg** | 16-19 mm |
+| `fig-mo2`, 4M from mo1, `route_style` v1 | + a 24 mm step | 24/24, 24/24 | 16.1 deg | **0 mm, dragged** |
+
+`fig-mo2` is a NEGATIVE. Its per-joint kernel was a Gaussian of 0.25 rad,
+flat at the 40-110 deg the arms start off by; and pay for sole height did not
+buy a step (`fig-fin7`'s lesson again: cut it, do not price it). Also: the
+first reference's own last step lifted 5 mm, smoothed away by the solver, so
+check the REFERENCE has the motion before paying a policy for it. `route_style`
+now uses exp(-|e|/k) and ends an episode that drags a stepping foot; `fig-mo3`
+trains that at the person's real pace (1.0; at 0.8 the right shoulder
+saturated and lagged up to 72 deg). Instrument:
+`scripts/probe_figurobot_mocap.py`.
+
+**`fig-mo3`** (5M, fresh, 4.68 s): 24/24 stand and rest from the floor and
+from +/-0.3 rad starts, **11.6 deg** off its pose, arms at worst 31 deg (45 for
+`fig-mo1`), the last step a real **42-46 mm** lift, and the route policy ALONE
+now ends at rest 24/24 (`fig-mo1`: 0/24). Its fault: planted feet slid 20 cm
+(`fig-mo1`: 12). **The reference did it**: its own left foot slid 10.1 cm,
+because the solver priced slip frame to frame and sub-mm slips add up. One
+SPOT per foot contact (`--anchor 16`, ramped in; soles only -- pinning knees
+and hands, which roll, stopped it converging) leaves 0.6 cm. Scored on that
+reference `fig-mo3` slides 21 cm in total against 33, untrained. `route_style`
+now also ends an episode whose planted sole leaves its spot by 3.5 cm; from
+the floor `fig-mo3` trips it 16/16, always at rows 92-96, the landing of the
+last step. `fig-mo4` trains from there.
+
+**The kick (Jonathan, from the clip: "why does that leg kinda kick out so
+awkwardly at the end?").** The 42-46 mm above is NOT a win: the reference
+lifts 23. Upright, `fig-mo3`'s right foot swings 24.6 cm out from the left and
+5.1 cm up, against 14.9 and 2.3 (`fig-mo1`: 19.5 and 2.1). Nothing priced where
+the foot GOES, the height kernel is flat 25 mm off, and with a drag fatal the
+safe step is a big one: a cut for one fault pays for its opposite. Added
+`style_feet` (one foot from the other in pelvis heading, 3 cm kernel) and a
+7 cm cut on it while the route is upright; it ends `fig-mo3` 16/16 at rows
+84-86 and `fig-mo4` (stopped at 1.2M) 16/16 at 86-87, the kick itself.
+`fig-mo5` trains with it. Compare a step to the REFERENCE's, not to zero.
+
+**The kick is gone, and the rest was LATENESS (`fig-mo6`, 2.5M on from
+`fig-mo5`, whose run a container restart cut at 1.7M).** Foot 17.5 cm out and
+3.0 up (reference 16.8, 2.3), planted slide 7 cm, 24/24 stand and rest from the
+floor and from +/-0.3 rad. But 13.6 deg off the pose, and the chest leans 16
+deg sideways at the last step where the person leans 7. The robot matches the
+reference of 2-6 rows AGO nearly everywhere: the feed-forward commanded the
+pose of now, and servo, filter and delay deliver it ~3 rows later. With the
+base held on the route, feed-forward alone misses by 6.7 / 5.2 / 4.0 / 3.6 /
+4.0 deg at a lead of 0 / 1 / 2 / 3 / 4 rows. `route_lead` 3 on `fig-mo6`
+UNTRAINED: 13.4 -> 11.3 deg, 12/12 standing. `fig-mo7` trains with it. **A
+recorded pose is not a command: send it as early as the servo is late.**
+
+**`fig-mo7`** (4M from `fig-mo6`, lead 3): 24/24 stand (24/24 rest with the
+zero-action ending, 0/24 if the policy holds its last row itself), 12.0 deg
+off. Lateness was NOT the lean: 16 deg at the last step still, and from
+earlier. Split by link at 3.2 s, pelvis side lean 6 (person 2), chest 22 over
+it (person 5): `route_up` reads the pelvis and nothing read the chest.
+`style_chest` prices its tilt, yaw-free; `fig-mo7` earns 46 % of it.
+`fig-mo8` trains with it. The README clip is `fig-mo5`.
+
+**`fig-mo8` is NOT better, and `fig-mo5` stays** (4M from `fig-mo7`, chest
+scored, lead 3): 24/24 stand (0/24 rest holding its own last row), 24/24 at
++/-0.3 rad, 11.1 deg off -- the best number of the chain -- and it LOOKS worse.
+The lean is 15 deg (`fig-mo5` 20, person 7), the foot leaves the floor before
+the body is up, swings 19.2 cm (target 16.8), planted slide 9.1 cm (7.3), and
+it ends with the waist 18 deg twisted and a hand on the hip. Mean pose error
+fell while the two things a viewer sees got worse. **The lean is not forced by
+the body**: on the reference the ZMP is 1.3-1.8 cm INSIDE the left sole through
+the swing (half width 2.9), 1.4 cm outside for the one row where the lift
+starts -- tight, but possible. `fig-mo7` and `fig-mo8` share the lead, and both
+lost `fig-mo5`'s ending, so `fig-mo9` isolates it: `style_chest`, NO lead, 4M
+from `fig-mo5`.
+
+**`fig-mo9`: the lead was not (the only) culprit.** 24/24 stand from the floor
+and from +/-0.3 rad, but 14.7 deg off (`fig-mo5` 12.8), chest still leaning 19
+deg at the last step, foot 18.6 cm out and 3.2 up, planted slide 7.4 cm, and
+holding its own last row it again ends hand on hip (0/24 rest; 24/24 with the
+zero-action ending). So `style_chest` at 1.0 does not buy the lean from
+`fig-mo5` without the lead either, and the ending was lost with the lead alone
+(`fig-mo7`) and with the chest alone (`fig-mo9`). Four continuations of
+`fig-mo5` (mo6-mo9) and none beats it: this clip and economy are spent. Next
+is another recording with an easier last step, not a fifth reward tweak.
+
+**The new recording, and what was wrong with the old one: CMU 139_16.** All 836
+clips of the file scanned for rises (14; 6 face down). Every one ENDS with the
+feet ~60 cm apart, so finishing `140_01` in this robot's 8 cm idle needed an
+invented 16.8 cm step-in -- the step mo3-mo9 kept failing on was ours, not the
+person's. `139_16` has both feet under it, 32 cm apart, on the way up, and
+steps wide only afterwards: cut there (`--clip 139_16 --slow 1.3`), the final
+feet planted at the default stand's own width. Prone, push up, knees, left foot
+plant, right toe push, right foot in beside it, straight up into the rest pose:
+96 rows, ZMP inside the support on every frame, planted feet move < 1 mm, ends
+`rest`. With ZERO residual it stands from every row from 60 on (from the floor
+it dies at row 49, the left plant). `route_lead` 3 cuts the feed-forward's miss
+through the plant and rise from 13.3 to 6.4 deg. Slower fits (1.6, 1.9) track a
+degree or two better and stand from LATER only, so 1.3. `fig-mo10` trains on it
+from scratch, 5M, lead 3, style 2. **Look at where a recording ENDS before
+choosing it: the robot has to get from there to its own rest.**
+
+**`fig-mo10` beats `fig-mo5` and is the README clip.** One run from scratch, 5M:
+24/24 stand AND rest holding its own last row (24/24 with the zero-action
+ending too), 23/24 from +/-0.3 rad, 11.7 deg off (12.8), planted slide 5.3 cm
+(7.3). After both feet are down they move 0.7 / 0.9 cm: no last step, no kick,
+ends square, arms 5.7 deg off. Every fall at 1.5M was at one row, the start of
+the rise (0/44 from the floor); at 3M 44/44, so a frontier that sits still for
+1M steps is not a dead run if the later starts already stand. Left over: the
+right foot is partly dragged in, side lean to 13 deg in the rise (person ~5 or
+less), 43 deg of heading, knees and hips ~25-30 deg late through the rise.
+
+**`fig-mo11` (polish: foot and lean) and why mo10 dragged.** Row by row, two of
+three causes were the setup. (1) The reference lifted the right foot 1.8 cm for
+ONE row; the step is now 4 cm over six (`steps` of `139_16`, still ZMP-inside).
+(2) The drag cut and swing pay only looked while the route is "upright"; a step
+taken from a crouch with the other foot bearing now counts, with 2 rows of
+grace for lateness. (3) Nothing read a HEADING: mo10 turns ~40 deg between rows
+28 and 40, pivoting on its knees to bring the left foot under, and the lean
+peaks right after. `style_heading` (hip line, relative to the start). 4M from
+`fig-mo10`; before training it drags and is cut 44/44 from the floor at row 43.
+
+**`fig-mo11`: the drag is gone and the kick is back, lower down.** 24/24 stand
+and rest, 23/24 from +/-0.3 rad, 10.8 deg off (11.7), all flat-foot slide 5.0
+cm (17.7), heading 14 deg off (39). But the second foot swings 18.5 cm out where
+the person's goes 12, 4-5 cm up, landing ~3 rows late, and the trunk tilts to
+~40 deg in the crouch (person 26). Same mechanism as `fig-mo3`: a drag made
+fatal is answered with a wide step wherever foot PLACEMENT is not priced, and
+`style_feet` was upright-only. It now counts from the first lasting foot plant,
+measured in the hip line's heading (a pelvis bent over a crouch has none of its
+own: the old frame jumped 25 cm between rows). The reference lift is 3 cm.
+`fig-mo12`, 4M from `fig-mo11`; untrained it is cut 44/44 at rows 43-45, at
+7-8 cm of miss against the limit's 7.
+
+**`fig-mo12`: the step is right, the rise is upright, the ending misses by a
+hair.** 24/24 stand (23/24 from +/-0.3 rad), foot never more than 5.0 cm from the
+person's (9.9), 16.5 cm out (18.5), slide 6.0 cm, heading 18 deg off, 11.8 deg
+off the pose. The chest is 4-7 deg off the person's through the rise (rows
+52-64), where `fig-mo10` is 7-26. Both are ~40 deg off at rows 40-48: the
+person's trunk comes up while the foot swings, the robot keeps its hands down
+until it lands. The "side lean" quoted there for mo11/mo12 (~40 deg) was a trunk
+bent FORWARD read through a heading: measure a lean only where the body is up.
+Holding its own last row it is 5.1 deg off the default legs, so `rest` (5) is
+0/24; 24/24 with the zero-action ending. `style_rest` pays the default pose once
+the route is over; `fig-mo13`, 2M from `fig-mo12`.
+
+**`fig-mo13` is a NULL; the ending was a controller's job; `fig-mo12` is the
+README clip.** 2M of `style_rest` left the ending at 5.4 deg (5.1) and the slide
+at 10.1 cm (6.0), so the term is gone. The route already ends in the rest stand,
+so there is nothing to correct there: with `route_style` on, once the route is
+done and the robot stands, the residual eases to zero at `REST_FILTER`, and
+comes back if it stops standing. `fig-mo12`, untouched: 24/24 stand and rest,
+23/24 from +/-0.3 rad. On a robot this belongs in the runner that adds the
+route's feed-forward, not in the ONNX. Left over: 16 cm out in the step (12),
+hands down longer than the person's, ~18 deg of heading, and the chain (13M over
+mo10-mo12) has never been run in one go.
+
+**The ending is ONE motion now, with no retraining.** Jonathan saw the back
+straighten as a separate move after the rise. Dropping the residual at the last
+row had made the ending three: up by row 64; 0.8 s of the knees creeping
+straighter with the waist twisting 11 deg; then the untwist, the right knee
+bending back 13 deg. The reference does none of it (at rest by row 66), so it
+was all residual. It now fades WITH the rise, over 12 rows from where the
+reference's legs come within `FADE_NEAR` of their last (60-72 here). Movement
+after reaching 95 % of standing height 1.53 -> 0.34 s, waist 12 -> 3 deg, 11.1
+deg off the pose (11.8), heading 12 off (18), still 24/24 stand and rest, 23/24
+from +/-0.3 rad. Fading from row 56 also stands 8/8; from 52, 2/8; from 48, 0/8:
+the residual is what catches the rise. **An ending that looks like extra moves:
+diff it against the reference before pricing it.**

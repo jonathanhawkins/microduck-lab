@@ -47,6 +47,11 @@ jobs:
             uv pip install --python .venv torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
           fi
           uv pip install --python .venv -e . pytest
+      # Pinned and hash-checked by the fetcher (33 MB, Apache-2.0). Without it
+      # the FR-R1's tests skip, and CI says nothing about that robot.
+      - name: Fetch the FR-R1 model
+        if: runner.os != 'Windows'
+        run: .venv/bin/fetch-robot figurobot
       # Which host this landed on: the golden-bit parity files are a
       # property of one machine's arithmetic, and when they disagree the
       # first question is what CPU ran them (2026-09-11: runs of the same

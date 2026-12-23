@@ -77,6 +77,8 @@ _BUILTINS: tuple[_Builtin, ...] = (
              setup_hint="uv run fetch-robot moss"),
     _Builtin(id="asimov1", module=".asimov", attr="ASIMOV1",
              setup_hint="uv run fetch-robot asimov1"),
+    _Builtin(id="figurobot", module=".figurobot", attr="FIGUROBOT",
+             setup_hint="uv run fetch-robot figurobot"),
 )
 
 #: Id namespaces whose bodies are DISCOVERED from a cache: `{prefix: module}`,

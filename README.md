@@ -5,11 +5,12 @@ Train reinforcement-learning policies for the
 open-source ~25 cm bipedal robot, **on an ordinary Apple Silicon Mac with no
 CUDA GPU**. Watch every policy walk, learn, and backflip live in your browser —
 then put the ducks in a room with simulated senses and a brain, and watch them
-follow a person, tidy a playroom, or play 3v3 soccer. Four more bodies ride the
+follow a person, tidy a playroom, or play 3v3 soccer. Five more bodies ride the
 same harness: Unitree's **G1** humanoid, **MARS**, [Innate](https://www.innate.bot)'s
-wheeled robot with an arm, **MOSS**, Show Robotics' tracked litter picker, and
+wheeled robot with an arm, **MOSS**, Show Robotics' tracked litter picker,
 Menlo Research's 1.2 m **Asimov 1** humanoid — which learned here, from
-scratch, to **get up off the floor**.
+scratch, to **get up off the floor** — and Figurobot's 62 cm **FR-R1**, which
+learned to get up **the way a person does, from motion capture of one**.
 
 ![The duck lab viewer: nine ducks running live, mid-backflip and mid-headstand](docs/media/viewer.png)
 
@@ -29,7 +30,19 @@ scratch, to **get up off the floor**.
 |---|---|
 | ![Asimov 1 rising from face down and then standing perfectly still](docs/media/asimov-getup.gif) | ![MOSS picking up litter and dropping it in its bin](docs/media/sim-moss-tidy.gif) |
 
+| The small one: Figurobot's FR-R1 gets up the way a **person** did, learned from motion capture — push up, knees, plant a foot, rise, step in (real time) |
+|---|
+| ![Figurobot FR-R1 pushing up off the floor, bringing one foot then the other under itself, and standing up](docs/media/figurobot-getup.gif) |
+
 ## What's new
+
+### December 2026 — a get-up learned from a person
+
+- **[A sixth body, Figurobot's FR-R1](#the-small-one-figurobots-fr-r1)**: 62 cm,
+  1.36 kg, 27 joints, Apache-2.0, fetched at a pinned sha.
+- **[It gets up like a person](#it-gets-up-the-way-a-person-does)**: a motion
+  capture clip, retargeted onto the body so it balances, then tracked by a
+  policy — **24/24** from the floor.
 
 ### October 2026 — somebody else's robot, and it gets up off the floor
 
@@ -816,6 +829,72 @@ Apache-2.0. Bringing in your own robot:
 is the route, the number that settles each step, and the fourteen traps hit
 doing this one for real.
 
+## The small one: Figurobot's FR-R1
+
+![Figurobot FR-R1 lying face down, pushing up onto its knees, planting its left foot, bringing the right in beside it and standing straight up](docs/media/figurobot-getup.gif)
+
+[Figurobot](https://github.com/Figurobot/figurobot_description)'s **FR-R1** is a
+62 cm, 1.36 kg, 27-joint humanoid, published under Apache-2.0 with its gains,
+joint limits and both ends of every motor's speed-torque line. No policy ships
+with it, so the 90-float observation is this repo's own, built only from what
+the robot can sense (IMU and joint encoders).
+
+```bash
+uv run fetch-robot figurobot        # MJCF + URDF + meshes + the licence
+```
+
+### It gets up the way a person does
+
+The clip above is one uncut episode from the lab's own stage, drawn by the
+viewer at real speed: one policy, `fig-mo12`, from face down to standing. The
+motion comes from a real person — clip 139_16 of the
+[CMU motion capture database](http://mocap.cs.cmu.edu/) — in three steps:
+
+1. **Retarget.** One solve over the whole motion keeps the person's limb
+   directions and planted contacts, and moves the balance point inside *this*
+   body's support area on every frame. A pose-by-pose copy does not balance.
+2. **Track.** The policy gets the clip's clock and learns only a correction on
+   top of the motion. An episode ends when it strays.
+3. **Rest.** The motion ends in the robot's default stand, arms down. The
+   correction fades out over the last part of the rise, so standing up and
+   settling are one movement, and then it simply holds the pose.
+
+| from the floor, 24 episodes each (randomised physics, sensor noise, delay) | stands | ends at rest, arms down |
+|---|---|---|
+| the retargeted motion alone, no policy (44 episodes, joints scrambled ±0.2 rad) | 0/44 | — |
+| **`fig-mo12`** | **24/24** | **24/24** |
+| `fig-mo12`, starting joints scrambled ±0.3 rad | 23/24 | 23/24 |
+
+```bash
+# from microduck_local/. The mocap file (477 MB) is fetched, never vendored:
+curl -o cmu_2020.h5 https://storage.googleapis.com/dm_control/cmu_2020_dfe3e9e0.h5
+uv run --with h5py --with scipy python scripts/retarget_figurobot_mocap.py \
+    --clip 139_16 --slow 1.3 --h5 cmu_2020.h5 \
+    --out .cache/figurobot_routes/mocap_139_16.json   # checks its sha256
+export MICRODUCK_FIGUROBOT_ROUTE=.cache/figurobot_routes/mocap_139_16.json,0.5,95,75,0.2,2.0,3
+uv run python -m microduck_local.train --robot figurobot --task route \
+    --envs 16 --steps 5000000 --run-name my-getup --adaptive-kl 0.01 --log-std-init -1.0
+uv run export-walk runs/my-getup
+LEAD=3 uv run python scripts/probe_figurobot_mocap.py runs/my-getup/policy.onnx \
+    .cache/figurobot_routes/mocap_139_16.json hold      # does it move like the person?
+uv run duck-lab runs/my-getup                              # watch it: localhost:63317
+```
+
+The recording is cut just before the person steps their feet wide, and both
+final foot plants sit at the robot's own idle width, so there is no last step to
+balance. The second foot lifts and lands beside the first, within 5 cm of the
+person's path all the way, and the chest stays 4-7° from theirs through the rise.
+
+**The honest limits.** `fig-mo12` is a chain of three runs, 13M steps in all, the
+reward and the foot's lift changed between them; the commands above are its
+final settings, and nobody has trained them from scratch in one go yet. (The
+first of the three, 5M from scratch, already stood up 24/24, dragging that
+foot.) It is on average **11°** per joint off the person's pose, its arms up to
+44° off. It keeps its hands down until the second foot lands, where the person's
+trunk is already coming up, swings that foot 16 cm out where theirs goes 12, and
+finishes turned about 12° from where the motion ends. It is one motion, from
+lying face down in one arrangement. And **nothing here has run on an FR-R1**.
+
 ## `/train`: graphs for brain-training runs
 
 ![The /train page: reward curves for brain-training runs](docs/media/train-page.png)
@@ -906,8 +985,10 @@ with its minimum detectable effect, so "we tried that" means something.
 ## License
 
 Apache-2.0 (same as the upstream Microduck repos). Not affiliated with or
-endorsed by Pollen Robotics, [Innate](https://www.innate.bot) or Unitree;
-"Microduck" is Pollen's project, "MARS" is Innate's, and "G1" is Unitree's.
+endorsed by Pollen Robotics, [Innate](https://www.innate.bot), Unitree or
+Figurobot; "Microduck" is Pollen's project, "MARS" is Innate's, "G1" is
+Unitree's, and "FR-R1" is Figurobot's. The get-up motion was made with data
+from mocap.cs.cmu.edu (created with funding from NSF EIA-0196217).
 No robot description is vendored here — `fetch-robot` downloads each one from
 its upstream repository at a pinned sha, under that repository's own licence
 (MARS's is Apache-2.0, from `innate-inc/innate-os`).

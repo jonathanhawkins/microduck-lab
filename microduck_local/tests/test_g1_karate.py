@@ -439,8 +439,22 @@ def test_train_py_caps_the_action_log_std_like_train_behavior_does():
     src = inspect.getsource(T)
     # bound on LOAD (a warm start inherits it) and again EVERY ROLLOUT
     # (the entropy bonus pushes it back up between clamps)
-    assert src.count("clamp_(max=LOG_STD_MAX)") >= 2, (
-        "the cap must bind on warm-start load AND per rollout")
-    assert "_log_std_cap_callback_cls" in src
+    assert "clamp_(max=args.log_std_max)" in src, "the cap must bind on warm-start load"
     # and the callback must actually be installed, not merely defined
-    assert "_log_std_cap_callback_cls(BaseCallback)()" in src
+    assert "_log_std_cap_callback_cls(BaseCallback, args.log_std_max)()" in src
+    # `--log-std-max` moves it for a body that needs less; unasked, it is the cap
+    assert T.parse_args([]).log_std_max == T.LOG_STD_MAX
+
+    import types
+
+    import torch
+
+    class Base:
+        pass
+
+    for cap, want in ((T.LOG_STD_MAX, T.LOG_STD_MAX), (-1.0, -1.0)):
+        cb = T._log_std_cap_callback_cls(Base, cap)()
+        std = torch.nn.Parameter(torch.tensor([0.4, -2.0]))
+        cb.model = types.SimpleNamespace(policy=types.SimpleNamespace(log_std=std))
+        cb._on_rollout_end()
+        assert std.tolist() == [want, -2.0], "the cap must bind per rollout"

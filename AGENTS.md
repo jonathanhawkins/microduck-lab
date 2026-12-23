@@ -124,6 +124,64 @@ by `setup.sh`; upstream no longer vendors them).
   is **22-24 of 24**. **Supine is 15/24** and it trained on prone. And it
   **sprawls 0.888 m** on the way up against a 0.215 m natural stance: a
   narrow get-up needs a narrow demonstration, not a better clone.
+- **A small one:** Figurobot's FR-R1 (1.36 kg, 27 joints, Apache-2.0,
+  fetched at a pinned sha with its LFS meshes verified) — `uv run
+  fetch-robot figurobot`. Its 90-obs contract is OURS (no vendor policy is
+  published). It rises from a deep squat, and since 2026-12-21 it STANDS UP
+  FROM THE FLOOR and steps into its rest stand (below) — Track 15 of `docs/roadmap.md` has the
+  five faults a light body exposed (exploration noise, PPO's KL, a free
+  saturated output, snap-vs-ease, two pose-helper sign bugs) and every route
+  off the floor measured so far. The trainer's `--adaptive-kl 0.01` came
+  from this body; it is opt-in. A sampling MPC (`scripts/mpc_figurobot_route.py`)
+  "stood" from the policy's straddle sit 8 of 18 times — and on 2026-12-20
+  Jonathan saw the feet were not flat: 0 of those 12 routes ever stood with
+  the soles within 10 deg of level (median 99.7 deg, on the sides of the
+  feet), because `is_standing` asked only that SOME sole geom touch, and a
+  2 mm sole touched on its edge passes. Everything trained off that route
+  (the state bank, the `LAUNCH` ladder, DAgger) aimed at an ankle-stand.
+  `is_standing` now requires both soles flat (`FOOT_FLAT_DEG`); the
+  squat rises survive it (`fig-lean1` 18/24 vs zero action 15/24). **When
+  a success test is a list of contacts, check WHICH PART of the geom is
+  touching** — a contact list cannot tell a sole from its edge.
+  **The deliverable ENDS in the rest stand** (Jonathan, 2026-12-20: "not
+  all with its legs spread out"): `standing_report()["idle"]` — standing,
+  feet <= 0.10 m, legs within 5 deg of the default pose — sits beside
+  `standing`. Zero action finishes a <= 0.20 m stand into it every time
+  (feet 0.08 m, 1 deg off) and topples from wider ones, so hand off once
+  the feet are in, as the Asimov hands to its walker.
+  **The stutter Jonathan saw (2026-12-21) was the riser's leg jitter
+  (160-220 deg/s) and its soles scrubbing 43-75 cm — NOT hops**: every
+  counted "touchdown" rose 0 mm (a contact flicker), so count lift height
+  before calling anything a step. Charging the riser made it worse; a
+  separate FINISHER (`fig-fin4`, `FILTER 0.2`, `SMOOTH`/`IDLE`/`STEP` knobs)
+  handed the robot at its FIRST stand ends idle in a median 0.5 s at 1
+  deg/s (14 of 18 rises from band 0.75-1.0), but by SLIDING the feet in.
+  No pay made it step; ending the episode on slide (`SLIDE_CUT`) did, once
+  `STEP`'s `min_lift` stopped 4 mm scoots counting: `fig-fin7` places the
+  foot with a real 2-4 cm, 0.2 s step in every idle finish (11 of 18). **To
+  forbid a gait, remove it from the task — a charge only re-prices it.**
+  **From the floor, learned (2026-12-21):** `fig-rt2` (`--task route`)
+  rises flat-footed 22/24 under DR, noise and delay, and handed to
+  `fig-fin10` it ends in the rest stand **21/24**, every idle finish two
+  lifted steps (22-49 mm, 0.16-0.28 s) and 7-9 cm of slide
+  (`scripts/score_figurobot_route.py`). Every learner before it — PPO on the
+  route's states, three DAgger clones — had to infer from 90 floats WHERE on
+  the planner's route it was; the route task TELLS it (the phase rides in
+  the command slots, a clock on the robot), feeds the planner's targets
+  forward and trains only the residual, and cuts the episode once it strays.
+  Two traps: the "0/7 open-loop replay" was the +/-4 action clip and the
+  filter, not the plan (unclipped and clocked it rises 5/8); and the
+  planner's own walk-in SLIDES the feet, so tracking it teaches the shuffle —
+  track to the first stand and let the finisher step. Caveat in the same
+  breath: it is ONE route family. Trained on starts scrambled +/-0.4 rad
+  (`fig-rt3`) and with a finisher retrained on THAT riser's stands
+  (`fig-fin11` — behind the new riser the old finisher fell to 1/24), it
+  ends idle 24/24 from the route's pose and 21/24 at +/-0.6 rad, two lifted
+  steps every time. A finisher must be trained on its own riser's stands. `idle` reads the legs only, so the finish held the arms 18 deg off
+  their default; a THIRD controller (zero action once `idle`,
+  `FigurobotRouteEnv.route_rest`) ends the arms hanging down 24/24, 0.8 deg
+  off (`standing_report()["rest"]`). **Before concluding a
+  learner cannot follow a demonstration, give it the demonstration's CLOCK.**
 - **Any Mac (tuned on Apple Silicon), CPU-only:** everything in this repo —
   training (`train-walk`, `train-behavior`), eval, ONNX export, rendering,
   the lab + viewer. Linux works too (set `MUJOCO_GL=egl` for offscreen
